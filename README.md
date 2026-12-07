@@ -278,6 +278,7 @@ Only through the shared rules file you add and the two agents it installs. The s
 - Codex reviews spend Codex quota; frequent use of the strongest model on many critical tasks can exhaust a ChatGPT Plus plan.
 - The gate is opt-in per task and only as good as the project's own check command: if the check is weak, passing it proves little. It refuses a task file tracked by git, but anyone with write access to the local filesystem is outside its threat model.
 - The review command depends on the Codex plugin's script path and flags, which can change between versions.
+- A review launched with `cd other && …` and no `--cwd` is checked against the session's directory, not `other`, so pass `--cwd` explicitly.
 
 ## License
 

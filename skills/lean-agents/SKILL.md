@@ -68,7 +68,7 @@ EOF
 - An internal gate error fails open: the builder may stop, with a note on stderr.
 - Approval is read from the gate state, never inferred from the builder stopping: the coordinator confirms `status: passed` in `gate.json` on the SHA the builder reported.
 - The gate first records HEAD, then checks against that commit, in order: scope (changes from the base to that commit, plus untracked files, stay inside the allowed files; renames count both source and destination), everything committed, and then the check command, which runs only if the first two pass. The check must exit 0 and finish within `timeout` (clamped to 1-840 s; descendants are killed with it). The gate writes `passed` for that commit only if HEAD, the task file and a clean tree still match it afterwards.
-- The Codex review command is denied unless it names its repository with an explicit absolute `--cwd` (or `-C`), and, for a repository with a task file, until `gate.json` says `passed` on the current HEAD with a clean tree. The target is read with the companion's own argument rules.
+- In a repository with a task file, the Codex review command is denied unless it names its repository with an explicit absolute `--cwd` (or `-C`) written without unquoted `$`, backticks or globs; a repository without one sees no change. In addition, for a repository with a task file, until `gate.json` says `passed` on the current HEAD with a clean tree. The target is read with the companion's own argument rules.
 - Provenance: the task file lives in the git dir, which a clone or checkout cannot populate; a folder with the same name in the working tree is ignored. Anyone with write access to the local filesystem is outside the threat model.
 - Without a task file the gate does nothing.
 

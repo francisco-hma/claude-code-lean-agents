@@ -360,10 +360,14 @@ test('review: no explicit literal absolute --cwd is denied', () => {
     assert.equal(o && o.hookSpecificOutput.permissionDecision, 'deny', args);
     assert.match(o.hookSpecificOutput.permissionDecisionReason, /explicit absolute --cwd/);
   }
-  assert.equal(verdict(`bash -c "node /x/codex-companion.mjs adversarial-review --cwd ${b.dir}"`), 'deny');
+  assert.equal(verdict(`bash -c "node /x/codex-companion.mjs adversarial-review --cwd ${b.dir}"`, b.dir), 'deny');
   // a repository without a task file: no opinion once the target is explicit
   const plain = mkRepo();
   assert.equal(verdict(cmd(`--cwd ${plain.dir}`)), 'allow');
+  // no task anywhere and no --cwd: zero behaviour change
+  for (const args of ['--wait', '--cwd $PWD', '--cwd']) assert.equal(verdict(cmd(args), plain.dir), 'allow', args);
+  assert.equal(verdict(`bash -c "node /x/codex-companion.mjs adversarial-review"`, plain.dir), 'allow');
+  assert.equal(verdict(cmd('--wait'), os.tmpdir()), 'allow');
 });
 
 test('review: a dirty tree after passed is denied', () => {
@@ -375,4 +379,44 @@ test('review: a dirty tree after passed is denied', () => {
   const o = run('review', reviewCmd(b.dir)).out;
   assert.equal(o.hookSpecificOutput.permissionDecision, 'deny');
   assert.match(o.hookSpecificOutput.permissionDecisionReason, /uncommitted changes/);
+});
+
+test('review: expansions the hook cannot see are denied only when the target repo has a task', () => {
+  const b = mkRepo();
+  task(b.dir, { base: b.base, allowed: 'a.txt', check: 'true' });
+  assert.equal(stop(b.dir).out, null);
+  const plain = mkRepo();
+  const cmd = (args) => `node /x/codex-companion.mjs adversarial-review ${args}`;
+  for (const extra of ['$EXTRA', '`echo x`', '*.md', 'a?b', '[ab]']) {
+    assert.equal(verdict(cmd(`--cwd ${b.dir} ${extra}`)), 'deny', extra);
+    assert.equal(verdict(cmd(`--cwd ${plain.dir} ${extra}`)), 'allow', extra);
+  }
+  // quoted or escaped characters are text: allowed with a passed state
+  assert.equal(verdict(cmd(`--cwd ${b.dir} "costs $5 for *"`)), 'allow');
+  assert.equal(verdict(cmd(`--cwd ${b.dir} 'a $b' \\$c`)), 'allow');
+  assert.equal(verdict(cmd(`--cwd ${b.dir} --wait`)), 'allow');
+});
+
+test('review: shell metacharacters, bad --cwd and unreadable forms fail closed', () => {
+  const b = mkRepo();
+  task(b.dir, { base: b.base, allowed: 'a.txt', check: 'true' });
+  assert.equal(stop(b.dir).out, null);
+  const plain = mkRepo();
+  const cmd = (args) => `node /x/codex-companion.mjs adversarial-review ${args}`;
+  // (a) metacharacters: not a literal cwd, so rule 2 applies to the hook's repository
+  for (const c of [cmd(`--cwd '${plain.dir}/{a,b}'`), cmd(`--cwd $(echo ${plain.dir})`), cmd(`--cwd '${plain.dir};x'`)]) {
+    assert.equal(verdict(c, b.dir), 'deny', c);
+    assert.equal(verdict(c, plain.dir), 'allow', c);
+  }
+  // metacharacters around a literal cwd still parse cleanly
+  assert.equal(verdict(`(${cmd(`--cwd ${plain.dir}`)})`, b.dir), 'allow');
+  assert.equal(verdict(cmd(`--cwd ${b.dir} > /dev/null`), plain.dir), 'allow');
+  // (b) a literal absolute --cwd that is missing or not a repository
+  assert.equal(verdict(cmd(`--cwd ${plain.dir}/nope`), plain.dir), 'deny');
+  assert.equal(verdict(cmd(`--cwd ${os.tmpdir()}`), plain.dir), 'deny');
+  // (c) hidden spellings of the companion or the subcommand
+  for (const c of ['node /x/codex-comp""anion.mjs adversarial-review', 'node /x/codex-companion.mjs adversarial-rev\\iew', 'sh -c "node /x/codex-companion.mjs adv\\"ersarial-review"', 'node /x/codex-companion.mjs $SUB review']) {
+    assert.equal(verdict(c, b.dir), 'deny', c);
+    assert.equal(verdict(c, plain.dir), 'allow', c);
+  }
 });

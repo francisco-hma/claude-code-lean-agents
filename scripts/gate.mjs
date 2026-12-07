@@ -220,12 +220,15 @@ export async function stop(input, hooks = {}) {
 }
 
 // POSIX-shell-like tokenizer: quotes, backslash escapes, backslash-newline continuation removed;
-// unquoted ; & | and newline become ';' boundary tokens. No expansion is performed.
+// unquoted ; & | ( ) { } < > and newline become ';' boundary tokens. No expansion is performed; toks.exp[i] is true when
+// token i contains an unquoted $, backtick or glob character (* ? [), which the shell would expand.
 export function tokenize(cmd) {
   const toks = [];
+  toks.exp = [];
   let cur = null;
   let q = null;
-  const push = () => { if (cur !== null) toks.push(cur); cur = null; };
+  let ex = false;
+  const push = () => { if (cur !== null) { toks.push(cur); toks.exp.push(ex); } cur = null; ex = false; };
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
     if (q === "'") {
@@ -241,9 +244,9 @@ export function tokenize(cmd) {
       const n = cmd[++i];
       if (n !== '\n') cur = (cur ?? '') + n;
     } else if (c === '"' || c === "'") { q = c; cur = cur ?? ''; }
-    else if (c === '\n' || c === ';' || c === '&' || c === '|') { push(); toks.push(';'); }
+    else if (c === '\n' || c === ';' || c === '&' || c === '|' || c === '(' || c === ')' || c === '{' || c === '}' || c === '<' || c === '>') { push(); toks.push(';'); toks.exp.push(false); }
     else if (/\s/.test(c)) push();
-    else cur = (cur ?? '') + c;
+    else { if (/[$`*?[]/.test(c)) ex = true; cur = (cur ?? '') + c; }
   }
   push();
   return toks;
@@ -322,9 +325,10 @@ function parseReviewArgs(argv) {
 
 const REVIEW_SUBCOMMANDS = new Set(['adversarial-review', 'review']);
 
-// Returns null (not a review command) or a list of { cwd } per review invocation; cwd null = not usable.
+// Returns null (not a review command) or a list of { cwd, expands } per review invocation; cwd null = not usable.
 export function reviewTargets(cmd) {
-  if (!cmd.includes('codex-companion.mjs') || !/review/.test(cmd)) return null;
+  const bare = cmd.replace(/["'\\]/g, '');
+  if (!(cmd.includes('codex-companion.mjs') || bare.includes('codex-companion.mjs')) || !/review/.test(bare)) return null;
   const toks = tokenize(cmd);
   const targets = [];
   let sawScript = false;
@@ -336,14 +340,18 @@ export function reviewTargets(cmd) {
     while (end < toks.length && toks[end] !== ';') end++;
     let cwd = null;
     try { cwd = parseReviewArgs(toks.slice(i + 2, end)).options.cwd ?? null; } catch { cwd = null; }
-    targets.push({ cwd });
+    targets.push({ cwd, expands: toks.exp.slice(i + 2, end).some(Boolean) });
   }
   // Mentions the companion and a review but in a form we cannot read (e.g. wrapped in another shell): not usable.
-  if (!sawScript) return [{ cwd: null }];
+  if (!sawScript) return [{ cwd: null, expands: false }];
+  // A script token followed by an expansion could be a review we cannot read: fail closed (rule 2).
+  for (let i = 0; i < toks.length; i++) {
+    if (toks[i].endsWith('codex-companion.mjs') && toks.exp[i + 1]) targets.push({ cwd: null, expands: false });
+  }
   return targets.length ? targets : null;
 }
 
-const literalAbsolute = (p) => typeof p === 'string' && path.isAbsolute(p) && !/[$`~]/.test(p);
+const literalAbsolute = (p) => typeof p === 'string' && path.isAbsolute(p) && !/[$`~*?[\]{}()<>|&;!#\\]/.test(p);
 
 export function review(input) {
   const cmd = (input.tool_input && input.tool_input.command) || '';
@@ -351,15 +359,19 @@ export function review(input) {
   if (!targets) return null;
   const deny = (reason) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
   for (const t of targets) {
-    if (!literalAbsolute(t.cwd)) return deny('lean-agents gate: give the review an explicit absolute --cwd so the gate can check the right repository.');
-  }
-  for (const t of targets) {
-    const root = repoRoot(path.resolve(t.cwd));
-    if (!root) continue;
+    const literal = literalAbsolute(t.cwd);
+    // No literal --cwd: the repository of the session's directory decides. Without a task file there, no opinion.
+    const root = repoRoot(literal ? path.resolve(t.cwd) : input.cwd);
+    if (!root) {
+      if (literal) return deny(`lean-agents gate: --cwd ${clip(t.cwd, 200)} does not exist or is not inside a git repository.`);
+      continue;
+    }
     const dir = gateDir(root);
     if (!dir) continue;
     const raw = readText(path.join(dir, 'task'));
     if (raw === null) continue;
+    if (!literal) return deny('lean-agents gate: give the review an explicit absolute --cwd so the gate can check the right repository.');
+    if (t.expands) return deny('lean-agents gate: the review has an unquoted $, backtick or glob character; the gate cannot see what it expands to. Quote it or write the value out.');
     const head = git(root, ['rev-parse', '--verify', '-q', 'HEAD']) || '';
     const state = readState(path.join(dir, 'gate.json'));
     if (!(state && state.status === 'passed' && state.head === head && state.task_hash === sha256(raw))) {

@@ -278,6 +278,7 @@ Solo a través del archivo de normas compartido que añadas y de los dos agentes
 - Las revisiones de Codex gastan cuota de Codex; usar a menudo su modelo más fuerte en muchas tareas críticas puede agotar un plan ChatGPT Plus.
 - La puerta es opcional por tarea y vale lo que valga el comando de comprobación del proyecto: si la comprobación es débil, pasarla demuestra poco. Rechaza un archivo de tarea que git tenga bajo seguimiento, pero quien tenga acceso de escritura al sistema de archivos local queda fuera de su modelo de amenazas.
 - El comando de revisión depende de la ruta y las opciones del script del plugin de Codex, que pueden cambiar entre versiones.
+- Una revisión lanzada con `cd otro && …` y sin `--cwd` se comprueba contra el directorio de la sesión, no contra `otro`; pasa `--cwd` de forma explícita.
 
 ## Licencia
 
