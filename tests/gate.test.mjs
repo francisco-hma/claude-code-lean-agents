@@ -103,7 +103,7 @@ test('check failure without a final newline: exactly the last 40 lines', () => {
 
 test('scope violation on a committed file', () => {
   const { dir, base } = mkRepo();
-  task(dir, { base, allowed: 'src/*.js' });
+  task(dir, { base, allowed: 'src/*.js', check: 'true' });
   commitFile(dir, 'src/ok.js');
   commitFile(dir, 'src/deep/no.js');
   const r = stop(dir);
@@ -114,7 +114,7 @@ test('scope violation on a committed file', () => {
 
 test('untracked out-of-scope file is a violation', () => {
   const { dir, base } = mkRepo();
-  task(dir, { base, allowed: 'a.txt' });
+  task(dir, { base, allowed: 'a.txt', check: 'true' });
   fs.writeFileSync(path.join(dir, 'stray.txt'), 's');
   const r = stop(dir);
   assert.match(r.out.reason, /stray\.txt/);
@@ -123,7 +123,7 @@ test('untracked out-of-scope file is a violation', () => {
 
 test('uncommitted work blocks with commit message', () => {
   const { dir, base } = mkRepo();
-  task(dir, { base, allowed: 'a.txt' });
+  task(dir, { base, allowed: 'a.txt', check: 'true' });
   fs.writeFileSync(path.join(dir, 'a.txt'), 'changed\n');
   const r = stop(dir);
   assert.equal(r.out.decision, 'block');
@@ -178,7 +178,7 @@ test('rename of an out-of-scope file into an allowed path fails', () => {
   fs.writeFileSync(path.join(dir, 'secret.txt'), 'protected\n');
   sh(dir, 'git add -A && git commit -qm secret');
   const b2 = sh(dir, 'git rev-parse HEAD');
-  task(dir, { base: b2, allowed: 'src/**' });
+  task(dir, { base: b2, allowed: 'src/**', check: 'true' });
   fs.mkdirSync(path.join(dir, 'src'));
   sh(dir, 'git mv secret.txt src/secret.txt && git commit -qm move');
   const r = stop(dir);
@@ -247,7 +247,7 @@ test('output: one huge line and a long scope list stay under 8 KB and the JSON p
   assert.match(o.reason, /truncated; full log: .*last-check\.log\]/);
   assert.match(o.reason, /Fix these and close again/);
   const d2 = mkRepo();
-  task(d2.dir, { base: d2.base, allowed: 'a.txt' });
+  task(d2.dir, { base: d2.base, allowed: 'a.txt', check: 'true' });
   for (let i = 0; i < 300; i++) fs.writeFileSync(path.join(d2.dir, `f${i}-${'y'.repeat(100)}.txt`), 'z');
   const r2 = spawnSync('node', [GATE, 'stop'], { input: JSON.stringify({ cwd: d2.dir }), encoding: 'utf8' });
   const o2 = JSON.parse(r2.stdout);
@@ -381,7 +381,8 @@ test('done: retires the task, keeps state and logs; next stop is silent without 
   const files = fs.readdirSync(gdir(dir));
   assert.equal(files.includes('task'), false);
   assert.equal(files.some((f) => f.startsWith('task.done-')), true);
-  assert.equal(files.includes('gate.json'), true);
+  assert.equal(files.includes('gate.json'), false);
+  assert.equal(files.some((f) => /^gate\.done-.*\.json$/.test(f)), true);
   assert.equal(files.includes('gate-log.csv'), true);
   const s = stop(dir);
   assert.equal(s.code, 0);
@@ -391,4 +392,33 @@ test('done: retires the task, keeps state and logs; next stop is silent without 
   const again = spawnSync('node', [GATE, 'done', dir], { encoding: 'utf8' });
   assert.equal(again.status, 0);
   assert.equal(spawnSync('node', [GATE, 'done'], { encoding: 'utf8' }).status, 2);
+});
+
+test('task file with check missing or empty is malformed: stop blocks, verify exits 1', () => {
+  for (const fields of [{ base: 'HEAD', allowed: '**' }, { base: 'HEAD', allowed: '**', check: '' }]) {
+    const { dir, base } = mkRepo();
+    task(dir, { ...fields, base });
+    const r = stop(dir);
+    assert.equal(r.out.decision, 'block');
+    assert.match(r.out.reason, /missing or empty "check:"/);
+    assert.equal(fs.existsSync(path.join(gdir(dir), 'gate.json')), false);
+    assert.equal(verify(dir).code, 1);
+  }
+});
+
+test('done retires the approval: an identical task on the same SHA starts at attempt 0', () => {
+  const { dir, base } = mkRepo();
+  const fields = { base, allowed: '**', check: 'test -f never-there' };
+  task(dir, { ...fields, check: 'true' });
+  assert.equal(stop(dir).out, null);
+  assert.equal(verify(dir).code, 0);
+  assert.equal(spawnSync('node', [GATE, 'done', dir], { encoding: 'utf8' }).status, 0);
+  task(dir, { ...fields, check: 'true' });
+  assert.equal(verify(dir).code, 1);
+  task(dir, fields);
+  assert.equal(verify(dir).code, 1);
+  const r = stop(dir);
+  assert.equal(r.out.decision, 'block');
+  assert.match(r.out.reason, /attempt 1 of 2/);
+  assert.equal(gate(dir).attempts, 1);
 });

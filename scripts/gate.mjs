@@ -157,6 +157,7 @@ export async function stop(input, hooks = {}) {
   if (raw === null) return null;
   const task = parseTask(raw);
   if (!task.base) return { decision: 'block', reason: 'lean-agents gate: malformed task file (missing "base:"). Ask the coordinator to fix it.' };
+  if (!task.check) return { decision: 'block', reason: 'lean-agents gate: malformed task file (missing or empty "check:"; every task needs a check command). Ask the coordinator to fix it.' };
   const hash = sha256(raw);
 
   // Snapshot first: everything below is measured against this commit.
@@ -183,7 +184,7 @@ export async function stop(input, hooks = {}) {
   const logPath = path.join(dir, 'last-check.log');
   let checkSeconds = 0;
   // The check runs only when scope and tree are already clean.
-  if (task.check && !failures.length) {
+  if (!failures.length) {
     let timeout = Number(task.timeout) || 600;
     const clamped = Math.min(Math.max(timeout, 1), MAX_TIMEOUT);
     if (clamped !== timeout) process.stderr.write(`lean-agents gate: timeout ${timeout}s clamped to ${clamped}s\n`);
@@ -241,6 +242,8 @@ export function verify(repoPath) {
     if (e && e.code === 'ENOENT') return { code: 0, msg: 'no task' };
     return { code: 1, msg: `could not read the task file: ${clip(String(e && e.message), 200)}` };
   }
+  const parsed = parseTask(raw);
+  if (!parsed.base || !parsed.check) return { code: 1, msg: 'malformed task file (needs "base:" and a non-empty "check:")' };
   const head = git(root, ['rev-parse', '--verify', '-q', 'HEAD']);
   if (!head) return { code: 1, msg: 'could not inspect the repository: git rev-parse HEAD' };
   const state = readState(path.join(dir, 'gate.json'));
@@ -263,10 +266,15 @@ export function done(repoPath) {
   const dir = gateDir(root);
   if (!dir) return { code: 1, msg: 'could not inspect the repository: git rev-parse --git-path' };
   const file = path.join(dir, 'task');
-  const aside = path.join(dir, `task.done-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  const ts = new Date().toISOString().replace(/[:.]/g, '-');
+  const aside = path.join(dir, `task.done-${ts}`);
   try { fs.renameSync(file, aside); } catch (e) {
     if (e && e.code === 'ENOENT') return { code: 0, msg: 'no task' };
     return { code: 1, msg: `could not retire the task file: ${clip(String(e && e.message), 200)}` };
+  }
+  // Retire the approval and attempt counter too, so an identical contract re-dispatched on the same SHA starts clean.
+  try { fs.renameSync(path.join(dir, 'gate.json'), path.join(dir, `gate.done-${ts}.json`)); } catch (e) {
+    if (!(e && e.code === 'ENOENT')) return { code: 1, msg: `task retired but could not retire the gate state: ${clip(String(e && e.message), 200)}` };
   }
   return { code: 0, msg: `task retired: ${path.basename(aside)}` };
 }
