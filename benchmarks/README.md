@@ -6,8 +6,8 @@ One comparison on one real research project: phases 1–7 were built before this
 
 | Measure | Change |
 |---|---:|
-| API-equivalent cost per line of Python, tests excluded | **−30%** |
-| API-equivalent cost per line of Python, tests included | −51% |
+| **API-equivalent cost per line of Python, tests included** | **−51%** |
+| **API-equivalent cost per line of Python, tests excluded** | **−30%** |
 | Phase 8's tokens, actual model mix vs the same tokens all on Opus | −38% |
 
 n = 1. This is a single before/after comparison between different phases of one project, not a controlled benchmark. The headline figure includes tests, which are 48% of phase 8's lines against 26% before and cheaper to write; excluding them, the saving is about 30%. Only the sessions that built the project are counted; planning and tooling conversations outside them are not.
