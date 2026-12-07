@@ -344,6 +344,10 @@ test('review: target parsing follows the companion, with two repos in different 
   assert.equal(verdict(`node /x/codex-companion.mjs review --cwd ${a.dir}`), 'deny');
   // any review in a compound command is checked
   assert.equal(verdict(`${cmd(`--cwd ${b.dir}`)}; ${cmd(`--cwd ${a.dir}`)}`), 'deny');
+  for (const op of [' && ', ' || ', ' | ', ' & ', '\n']) {
+    assert.equal(verdict(`${cmd(`--cwd ${b.dir}`)}${op}${cmd(`--cwd ${a.dir}`)}`), 'deny', JSON.stringify(op));
+    assert.equal(verdict(`${cmd(`--cwd ${b.dir}`)}${op}${cmd(`--cwd ${b.dir}`)}`), 'allow', JSON.stringify(op));
+  }
 });
 
 test('review: no explicit literal absolute --cwd is denied', () => {
