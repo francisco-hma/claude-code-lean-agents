@@ -422,3 +422,72 @@ test('done retires the approval: an identical task on the same SHA starts at att
   assert.match(r.out.reason, /attempt 1 of 2/);
   assert.equal(gate(dir).attempts, 1);
 });
+
+test('done interrupted after archiving gate.json: re-activating the same task has no approval', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: '**', check: 'true' });
+  assert.equal(stop(dir).out, null);
+  assert.equal(verify(dir).code, 0);
+  // Simulate a `done` interrupted after archiving gate.json (task rename failed): task still present, approval gone.
+  fs.renameSync(path.join(gdir(dir), 'gate.json'), path.join(gdir(dir), 'gate.done-x.json'));
+  assert.equal(verify(dir).code, 1);
+  // The task is re-dispatched identically: still no approval.
+  const raw = fs.readFileSync(path.join(gdir(dir), 'task'), 'utf8');
+  fs.rmSync(path.join(gdir(dir), 'task'));
+  fs.writeFileSync(path.join(gdir(dir), 'task'), raw);
+  assert.equal(verify(dir).code, 1);
+});
+
+test('done: a leftover gate.json without a task file is archived by a retry (exit 0)', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: '**', check: 'true' });
+  assert.equal(stop(dir).out, null);
+  fs.renameSync(path.join(gdir(dir), 'task'), path.join(gdir(dir), 'task.done-manual'));
+  const r = spawnSync('node', [GATE, 'done', dir], { encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  const files = fs.readdirSync(gdir(dir));
+  assert.equal(files.includes('gate.json'), false);
+  assert.equal(files.some((f) => /^gate\.done-.*\.json$/.test(f)), true);
+});
+
+test('done: a failing rename exits 1 and a retry completes without a reusable approval', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: '**', check: 'true' });
+  assert.equal(stop(dir).out, null);
+  const gd = gdir(dir);
+  fs.chmodSync(gd, 0o555); // renames inside the folder now fail for both files
+  let r;
+  try { r = spawnSync('node', [GATE, 'done', dir], { encoding: 'utf8' }); } finally { fs.chmodSync(gd, 0o755); }
+  assert.equal(r.status, 1);
+  // The retry now completes both.
+  assert.equal(spawnSync('node', [GATE, 'done', dir], { encoding: 'utf8' }).status, 0);
+  task(dir, { base, allowed: '**', check: 'true' });
+  assert.equal(verify(dir).code, 1);
+});
+
+test('a stop that finishes after done + re-activation of an identical task does not approve', async () => {
+  const { dir, base } = mkRepo();
+  const fields = { base, allowed: '**', check: 'true' };
+  task(dir, fields);
+  const gd = gdir(dir);
+  const res = await gateMod.stop({ cwd: dir }, {
+    afterSnapshot: () => {
+      assert.equal(gateMod.done(dir).code, 0);
+      task(dir, fields); // identical content, same SHA, new activation
+    },
+  });
+  assert.equal(res.decision, 'block');
+  assert.match(res.reason, /task file changed/);
+  assert.notEqual(JSON.parse(fs.readFileSync(path.join(gd, 'gate.json'), 'utf8')).status, 'passed');
+  assert.equal(verify(dir).code, 1);
+});
+
+test('rewriting the task with identical content is a new activation', () => {
+  const { dir, base } = mkRepo();
+  const fields = { base, allowed: '**', check: 'true' };
+  task(dir, fields);
+  assert.equal(stop(dir).out, null);
+  assert.equal(verify(dir).code, 0);
+  task(dir, fields);
+  assert.equal(verify(dir).code, 1);
+});

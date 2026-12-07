@@ -91,8 +91,18 @@ const dirty = (root) => {
   return out === null ? null : nul(out).map((l) => l.slice(3));
 };
 
-function readText(file) {
-  try { return fs.readFileSync(file, 'utf8'); } catch { return null; }
+// Identity of one activation of the task file: content plus inode and times, so cancelling and re-dispatching an identical contract is a new activation.
+// readTask throws when the file cannot be read; readTaskOrNull maps that to null.
+function readTask(file) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const raw = fs.readFileSync(fd, 'utf8');
+    const st = fs.fstatSync(fd);
+    return { raw, act: sha256(`${raw}\0${st.ino}\0${st.mtimeMs}\0${st.ctimeMs}`) };
+  } finally { fs.closeSync(fd); }
+}
+function readTaskOrNull(file) {
+  try { return readTask(file); } catch { return null; }
 }
 
 // Last TAIL_LINES lines from at most the last TAIL_BYTES of the log, read through a file handle.
@@ -153,12 +163,14 @@ export async function stop(input, hooks = {}) {
   const dir = gateDir(root);
   if (!dir) return null;
   const taskFile = path.join(dir, 'task');
-  const raw = readText(taskFile);
-  if (raw === null) return null;
+  const t0 = readTaskOrNull(taskFile);
+  if (t0 === null) return null;
+  const raw = t0.raw;
   const task = parseTask(raw);
   if (!task.base) return { decision: 'block', reason: 'lean-agents gate: malformed task file (missing "base:"). Ask the coordinator to fix it.' };
   if (!task.check) return { decision: 'block', reason: 'lean-agents gate: malformed task file (missing or empty "check:"; every task needs a check command). Ask the coordinator to fix it.' };
   const hash = sha256(raw);
+  const act = t0.act;
 
   // Snapshot first: everything below is measured against this commit.
   const head0 = git(root, ['rev-parse', '--verify', '-q', 'HEAD']) || '';
@@ -200,17 +212,21 @@ export async function stop(input, hooks = {}) {
   if (!failures.length) {
     // Only the snapshot may be approved: HEAD, task and tree must still match it.
     const headNow = git(root, ['rev-parse', '--verify', '-q', 'HEAD']) || '';
-    const rawNow = readText(taskFile);
+    const tNow = readTaskOrNull(taskFile);
     const left = dirty(root);
     if (left === null) failures.push('could not inspect the repository: git status');
-    else if (headNow !== head0 || rawNow === null || sha256(rawNow) !== hash || left.length) {
-      failures.push(`The tree changed or HEAD moved while the gate ran (HEAD ${head0.slice(0, 12)} -> ${headNow.slice(0, 12)}; task file ${rawNow !== null && sha256(rawNow) === hash ? 'unchanged' : 'changed'}). A check must not modify files or commit.${left.length ? `\n${list(left)}` : ''}`);
+    else if (headNow !== head0 || tNow === null || tNow.act !== act || left.length) {
+      failures.push(`The tree changed or HEAD moved while the gate ran (HEAD ${head0.slice(0, 12)} -> ${headNow.slice(0, 12)}; task file ${tNow !== null && tNow.act === act ? 'unchanged' : 'changed'}). A check must not modify files or commit.${left.length ? `\n${list(left)}` : ''}`);
     }
   }
 
+  // Last look before recording: a stop that outlived a cancel and re-dispatch must never write `passed`.
+  const tEnd = readTaskOrNull(taskFile);
+  if (tEnd === null || tEnd.act !== act) failures.push('task was replaced during the check');
+
   const stateFile = path.join(dir, 'gate.json');
   const prev = readState(stateFile);
-  const prevAttempts = prev && prev.task_hash === hash ? Number(prev.attempts) || 0 : 0;
+  const prevAttempts = prev && prev.activation === act ? Number(prev.attempts) || 0 : 0;
   let attempts = prevAttempts;
   let st;
   let blocking = false;
@@ -220,7 +236,7 @@ export async function stop(input, hooks = {}) {
     if (attempts < MAX_ATTEMPTS) { st = 'failed'; blocking = true; } else st = 'blocked';
   }
   const now = new Date().toISOString();
-  fs.writeFileSync(stateFile, JSON.stringify({ task_hash: hash, attempts, status: st, head: head0, updated: now }, null, 2) + '\n');
+  fs.writeFileSync(stateFile, JSON.stringify({ task_hash: hash, activation: act, attempts, status: st, head: head0, updated: now }, null, 2) + '\n');
   const csv = path.join(dir, 'gate-log.csv');
   const header = fs.existsSync(csv) ? '' : 'timestamp,task_hash,attempt,status,head,check_seconds\n';
   fs.appendFileSync(csv, `${header}${now},${hash.slice(0, 12)},${attempts},${st},${head0.slice(0, 12)},${checkSeconds}\n`);
@@ -237,8 +253,8 @@ export function verify(repoPath) {
   if (!root) return { code: 1, msg: `${clip(repoPath, 300)} is not inside a git repository` };
   const dir = gateDir(root);
   if (!dir) return { code: 1, msg: 'could not inspect the repository: git rev-parse --git-path' };
-  let raw;
-  try { raw = fs.readFileSync(path.join(dir, 'task'), 'utf8'); } catch (e) {
+  let raw, act;
+  try { ({ raw, act } = readTask(path.join(dir, 'task'))); } catch (e) {
     if (e && e.code === 'ENOENT') return { code: 0, msg: 'no task' };
     return { code: 1, msg: `could not read the task file: ${clip(String(e && e.message), 200)}` };
   }
@@ -247,7 +263,7 @@ export function verify(repoPath) {
   const head = git(root, ['rev-parse', '--verify', '-q', 'HEAD']);
   if (!head) return { code: 1, msg: 'could not inspect the repository: git rev-parse HEAD' };
   const state = readState(path.join(dir, 'gate.json'));
-  if (!(state && state.status === 'passed' && state.head === head && state.task_hash === sha256(raw))) {
+  if (!(state && state.status === 'passed' && state.head === head && state.activation === act)) {
     return { code: 1, msg: `mechanical checks have not passed on HEAD ${head.slice(0, 12)}; run them before the Codex review` };
   }
   const left = dirty(root);
@@ -268,13 +284,14 @@ export function done(repoPath) {
   const file = path.join(dir, 'task');
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   const aside = path.join(dir, `task.done-${ts}`);
-  try { fs.renameSync(file, aside); } catch (e) {
-    if (e && e.code === 'ENOENT') return { code: 0, msg: 'no task' };
-    return { code: 1, msg: `could not retire the task file: ${clip(String(e && e.message), 200)}` };
+  // Approval first, task second: if the second step fails, no approval survives; a retry finishes the job (also when only a leftover gate.json remains).
+  let archivedState = false;
+  try { fs.renameSync(path.join(dir, 'gate.json'), path.join(dir, `gate.done-${ts}.json`)); archivedState = true; } catch (e) {
+    if (!(e && e.code === 'ENOENT')) return { code: 1, msg: `could not retire the gate state: ${clip(String(e && e.message), 200)}` };
   }
-  // Retire the approval and attempt counter too, so an identical contract re-dispatched on the same SHA starts clean.
-  try { fs.renameSync(path.join(dir, 'gate.json'), path.join(dir, `gate.done-${ts}.json`)); } catch (e) {
-    if (!(e && e.code === 'ENOENT')) return { code: 1, msg: `task retired but could not retire the gate state: ${clip(String(e && e.message), 200)}` };
+  try { fs.renameSync(file, aside); } catch (e) {
+    if (e && e.code === 'ENOENT') return { code: 0, msg: archivedState ? 'no task (leftover gate state retired)' : 'no task' };
+    return { code: 1, msg: `gate state retired but could not retire the task file: ${clip(String(e && e.message), 200)}` };
   }
   return { code: 0, msg: `task retired: ${path.basename(aside)}` };
 }
