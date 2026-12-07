@@ -1,10 +1,21 @@
-# Lean agents for Claude Code
+# Make your Claude Code quota last longer
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.1.0-informational.svg)](CHANGELOG.md)
+[![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757.svg)](https://docs.claude.com/en/docs/claude-code/overview)
 
 [Español](README.es.md)
 
-Lean agents is a small set of rules for agentic development with Claude Code and Codex. Each kind of work runs on the cheapest model that does it well, every delegated task carries a written contract, and every change is reviewed by an agent that did not build it.
+**About 30% less spend per line of code delivered**, in a first before/after comparison on a real project ([results](#results), n = 1). Lean agents sends each kind of work to the cheapest model that does it well: Opus plans, Sonnet builds from a written contract, Haiku searches, and Codex reviews on its own quota.
 
-It adds no new infrastructure: it reuses Claude Code's agents and settings, [Superpowers](https://github.com/obra/superpowers)' subagent-driven development and the [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc).
+## Quick start
+
+```
+/plugin marketplace add francisco-hma/claude-code-lean-agents
+/plugin install lean-agents@claude-code-lean-agents
+```
+
+Then finish the [setup](#setup): share one rules file with Codex and allow the review command.
 
 ## Requirements
 
@@ -15,7 +26,7 @@ It adds no new infrastructure: it reuses Claude Code's agents and settings, [Sup
 
 **Without Codex** it still works: review falls back to Superpowers' reviewer, as the skill says. Review is never skipped.
 
-## The idea
+## How it works
 
 | Work | Who does it | Why |
 |---|---|---|
@@ -40,12 +51,24 @@ flowchart LR
 
 Review depth scales with risk: routine work is reviewed once per batch, critical work once per task with Codex's strongest model, and irreversible steps (freezing a model or protocol, opening a sealed test set) get Codex plus an Opus reviewer.
 
-The skill in [`skills/lean-agents/SKILL.md`](skills/lean-agents/SKILL.md) holds the full rules: the two coordination modes, roles, context layers, the contract, the closing report, the review policy and cache hygiene.
+It adds no new infrastructure: it reuses Claude Code's agents and settings, Superpowers' subagent-driven development and the Codex plugin. The full rules live in the skill, [`skills/lean-agents/SKILL.md`](skills/lean-agents/SKILL.md): coordination modes, roles, context layers, the contract, the closing report, the review policy and cache hygiene.
 
-## Example
+## Results
 
-- [A filled-in contract](examples/contract-example.md): a small task in the skill's format.
-- [Its closing report](examples/closing-report-example.md): what the builder returns.
+<!-- AUTHOR CHECK: (1) OK to name aviation-weather-risk publicly? (2) Confirm the "before" session covered phases 1–7 and little else. -->
+One before/after comparison on one project, aviation-weather-risk: phases 1–7 built before this setup, phase 8 with it (December 2026).
+
+| Measure | Before | After | Change |
+|---|---:|---:|---:|
+| Cost per 1,000 lines of Python, tests excluded | $14.02 | $10.02 | **−29%** |
+| Cost per 1,000 lines of Python, tests included | $10.34 | $5.20 | −50% |
+| Phase 8's tokens, actual mix vs all-Opus | $179 | $110.6 | −38% |
+
+- **n = 1.** A single comparison between different phases of one project, not a controlled benchmark. The headline uses the lowest row.
+- **Cost** is the API-equivalent price of every message in the session logs, subagents included; on a subscription it measures quota use, not money.
+- **Work** is lines of Python added, split into code and tests. Details, data and known limits: [`benchmarks/`](benchmarks/).
+
+The next measurement will be cost per finished task, with the template in [`benchmarks/`](benchmarks/README.md#next-measurement-cost-per-finished-task).
 
 ## What is in the plugin
 
@@ -54,14 +77,12 @@ The skill in [`skills/lean-agents/SKILL.md`](skills/lean-agents/SKILL.md) holds 
 - **Agent `builder`:** Sonnet, implements one contract, cannot spawn agents, stops with BLOCKED after two failures.
 - **Template [`agents-md-template.md`](skills/lean-agents/references/agents-md-template.md):** shared rules for Claude Code and Codex, to copy to `~/.codex/AGENTS.md`.
 
-## Install
+## Example
 
-```
-/plugin marketplace add francisco-hma/claude-code-lean-agents
-/plugin install lean-agents@claude-code-lean-agents
-```
+- [A filled-in contract](examples/contract-example.md): a small task in the skill's format.
+- [Its closing report](examples/closing-report-example.md): what the builder returns.
 
-Then:
+## Setup
 
 1. Copy the template to `~/.codex/AGENTS.md` and add `@~/.codex/AGENTS.md` to `~/.claude/CLAUDE.md`, so both agents share one set of rules.
 2. Install Superpowers and the Codex plugin, and allow the review command: `Bash(node *codex-companion.mjs adversarial-review *)`.
@@ -72,17 +93,9 @@ Then:
 
 To make the cheap explorer replace Claude Code's built-in one, copy `agents/explorer.md` to `~/.claude/agents/Explore.md` and rename it `Explore`: a user agent with that name overrides the built-in.
 
-## Early result
+## Measure it yourself
 
-In one comparison on the same project (aviation-weather-risk: phases 1–7 before, phase 8 with this setup, December 2026), spend per line of code delivered was roughly **25–65% lower**, with a central estimate of about 50%. It is a single comparison (n = 1), not a benchmark: lines of code are a rough proxy, part of the earlier code was built by Codex and could not be separated, and the result depends on the kind of work.
-
-- **How it was measured:** the API-equivalent price of each session's tokens, divided by the lines of Python added.
-- **Phase 8 split, by cost:** about 60% Sonnet and 40% Opus.
-- **Codex reviews in phase 8:** 36, outside Claude's quota.
-
-## Measuring it
-
-Measure in real work, not synthetic benchmarks: compare the quota spent per completed task before and after, and check that builds went to the builder and reviews to Codex. Most of the savings come from moving building and coordination of approved plans from Opus to Sonnet and moving review to Codex; exploration on Haiku is a smaller gain.
+Measure in real work, not synthetic benchmarks: compare quota per finished task before and after, and check that builds went to the builder and reviews to Codex. Most of the savings come from moving building and the coordination of approved plans from Opus to Sonnet, and review to Codex; exploration on Haiku is a smaller gain.
 
 ## License
 

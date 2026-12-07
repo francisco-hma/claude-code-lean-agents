@@ -9,3 +9,4 @@ First release.
 - Agent `builder`: Sonnet, implements one contract, cannot spawn agents.
 - Template `agents-md-template.md`: shared rules for Claude Code and Codex.
 - Examples: a filled-in contract and its closing report.
+- Benchmarks: first before/after comparison, its data and a per-task log template.

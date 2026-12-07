@@ -1,0 +1,7 @@
+measure,before_phases_1_7,after_phase_8,change_pct,notes
+api_equivalent_cost_usd,806.8,110.6,,"whole sessions; phase 8 snapshot at 2026-12-07 19:37, phase still in progress"
+python_lines_non_test,57551,11039,,"phase 8 excludes 899 lines built by Codex before the session"
+python_lines_test,20450,10229,,"phase 8 excludes 358 test lines built by Codex before the session"
+usd_per_1000_lines_non_test,14.02,10.02,-29,"conservative headline figure"
+usd_per_1000_lines_all,10.34,5.20,-50,"favours phase 8: tests are 48% of its lines vs 26% before, and tests are cheaper to write"
+phase_8_tokens_priced_all_opus_usd,,179,-38,"same phase-8 tokens re-priced as if Sonnet work had run on Opus (Sonnet costs half of Opus per token)"

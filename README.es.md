@@ -1,10 +1,21 @@
-# Lean agents para Claude Code
+# Haz que tu cuota de Claude Code dure más
+
+[![Licencia: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Versión](https://img.shields.io/badge/version-0.1.0-informational.svg)](CHANGELOG.md)
+[![Plugin de Claude Code](https://img.shields.io/badge/Claude%20Code-plugin-D97757.svg)](https://docs.claude.com/en/docs/claude-code/overview)
 
 [English](README.md)
 
-Lean agents es un conjunto pequeño de reglas para el desarrollo con agentes en Claude Code y Codex. Cada tipo de trabajo va al modelo más barato que lo hace bien, cada tarea delegada lleva un contrato escrito y cada cambio lo revisa un agente que no lo ha construido.
+**Alrededor de un 30 % menos de gasto por línea de código entregada**, en una primera comparación antes/después sobre un proyecto real ([resultados](#resultados), n = 1). Lean agents manda cada tipo de trabajo al modelo más barato que lo hace bien: Opus planifica, Sonnet construye a partir de un contrato escrito, Haiku busca y Codex revisa con su propia cuota.
 
-No añade infraestructura nueva: aprovecha los agentes y ajustes de Claude Code, el desarrollo con subagentes de [Superpowers](https://github.com/obra/superpowers) y el [plugin de Codex para Claude Code](https://github.com/openai/codex-plugin-cc).
+## Inicio rápido
+
+```
+/plugin marketplace add francisco-hma/claude-code-lean-agents
+/plugin install lean-agents@claude-code-lean-agents
+```
+
+Después completa la [configuración](#configuración): comparte un archivo de normas con Codex y permite el comando de revisión.
 
 ## Requisitos
 
@@ -15,7 +26,7 @@ No añade infraestructura nueva: aprovecha los agentes y ajustes de Claude Code,
 
 **Sin Codex** sigue funcionando: la revisión pasa al revisor de Superpowers, como dice la skill. La revisión nunca se salta.
 
-## La idea
+## Cómo funciona
 
 | Trabajo | Quién lo hace | Por qué |
 |---|---|---|
@@ -40,14 +51,24 @@ flowchart LR
 
 La profundidad de la revisión va según el riesgo: lo rutinario se revisa una vez por lote, lo crítico una vez por tarea con el modelo más fuerte de Codex, y los pasos irreversibles (congelar un modelo o un protocolo, abrir un test sellado) llevan Codex más un revisor Opus.
 
-La skill de [`skills/lean-agents/SKILL.md`](skills/lean-agents/SKILL.md) tiene las reglas completas: los dos modos de coordinación, los papeles, el contexto por capas, el contrato, el informe de cierre, la política de revisión y el cuidado de la caché. Está en inglés para que sirva a más gente.
+No añade infraestructura nueva: aprovecha los agentes y ajustes de Claude Code, el desarrollo con subagentes de Superpowers y el plugin de Codex. Las reglas completas están en la skill, [`skills/lean-agents/SKILL.md`](skills/lean-agents/SKILL.md): modos de coordinación, papeles, contexto por capas, el contrato, el informe de cierre, la política de revisión y el cuidado de la caché. Está en inglés para que sirva a más gente.
 
-## Ejemplo
+## Resultados
 
-- [Un contrato relleno](examples/contract-example.md): una tarea pequeña en el formato de la skill.
-- [Su informe de cierre](examples/closing-report-example.md): lo que devuelve el `builder`.
+<!-- AUTHOR CHECK: (1) ¿Se puede nombrar aviation-weather-risk en público? (2) Confirma que la sesión de «antes» cubrió las fases 1–7 y poco más. -->
+Una comparación antes/después sobre un proyecto, aviation-weather-risk: las fases 1–7 se hicieron antes de este método y la fase 8 con él (diciembre de 2026).
 
-Los ejemplos están en inglés, como la skill.
+| Medida | Antes | Después | Cambio |
+|---|---:|---:|---:|
+| Coste por 1.000 líneas de Python, sin tests | 14,02 $ | 10,02 $ | **−29 %** |
+| Coste por 1.000 líneas de Python, con tests | 10,34 $ | 5,20 $ | −50 % |
+| Tokens de la fase 8, reparto real frente a todo en Opus | 179 $ | 110,6 $ | −38 % |
+
+- **n = 1.** Una sola comparación entre fases distintas de un proyecto, no un benchmark controlado. El titular usa la fila más baja.
+- **Coste** es el precio equivalente en API de cada mensaje de los registros de sesión, subagentes incluidos; con suscripción mide uso de cuota, no dinero.
+- **Trabajo** son las líneas de Python añadidas, separadas en código y tests. Detalles, datos y límites conocidos: [`benchmarks/`](benchmarks/) (en inglés).
+
+La próxima medición será el coste por tarea terminada, con la plantilla de [`benchmarks/`](benchmarks/README.md#next-measurement-cost-per-finished-task).
 
 ## Qué trae el plugin
 
@@ -56,14 +77,14 @@ Los ejemplos están en inglés, como la skill.
 - **Agente `builder`:** Sonnet, implementa un contrato, no puede lanzar agentes y para con BLOCKED tras dos fallos.
 - **Plantilla [`agents-md-template.md`](skills/lean-agents/references/agents-md-template.md):** normas compartidas por Claude Code y Codex, para copiar a `~/.codex/AGENTS.md`.
 
-## Instalación
+## Ejemplo
 
-```
-/plugin marketplace add francisco-hma/claude-code-lean-agents
-/plugin install lean-agents@claude-code-lean-agents
-```
+- [Un contrato relleno](examples/contract-example.md): una tarea pequeña en el formato de la skill.
+- [Su informe de cierre](examples/closing-report-example.md): lo que devuelve el `builder`.
 
-Después:
+Los ejemplos están en inglés, como la skill.
+
+## Configuración
 
 1. Copia la plantilla a `~/.codex/AGENTS.md` y añade `@~/.codex/AGENTS.md` a `~/.claude/CLAUDE.md`, para que los dos agentes compartan las mismas normas.
 2. Instala Superpowers y el plugin de Codex, y permite el comando de revisión: `Bash(node *codex-companion.mjs adversarial-review *)`.
@@ -74,17 +95,9 @@ Después:
 
 Para que el explorador barato sustituya al de Claude Code, copia `agents/explorer.md` a `~/.claude/agents/Explore.md` y llámalo `Explore`: un agente de usuario con ese nombre reemplaza al integrado.
 
-## Resultado preliminar
+## Mídelo tú
 
-En una comparación sobre el mismo proyecto (aviation-weather-risk: fases 1–7 antes, fase 8 con este método, diciembre de 2026), el gasto por línea de código entregada fue aproximadamente **entre un 25 % y un 65 % menor**, con una estimación central de alrededor del 50 %. Es una sola comparación (n = 1), no un benchmark: las líneas de código son una medida aproximada, parte del código anterior lo construyó Codex y no se pudo separar, y el resultado depende del tipo de trabajo.
-
-- **Cómo se midió:** el precio equivalente en API de los tokens de cada sesión, dividido entre las líneas de Python añadidas.
-- **Reparto de la fase 8, en coste:** alrededor de un 60 % Sonnet y un 40 % Opus.
-- **Revisiones de Codex en la fase 8:** 36, fuera de la cuota de Claude.
-
-## Cómo medirlo
-
-Mídelo en trabajo real, no con pruebas sintéticas: compara la cuota gastada por tarea terminada antes y después, y comprueba que las construcciones fueron al `builder` y las revisiones a Codex. La mayor parte del ahorro viene de pasar la construcción y la coordinación de planes aprobados de Opus a Sonnet, y la revisión a Codex; explorar con Haiku ahorra menos.
+Mídelo en trabajo real, no con pruebas sintéticas: compara la cuota por tarea terminada antes y después, y comprueba que las construcciones fueron al `builder` y las revisiones a Codex. La mayor parte del ahorro viene de pasar la construcción y la coordinación de planes aprobados de Opus a Sonnet, y la revisión a Codex; explorar con Haiku ahorra menos.
 
 ## Licencia
 

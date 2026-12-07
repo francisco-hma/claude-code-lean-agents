@@ -1,0 +1,3 @@
+task_id,date,repo,setup,task_size,finished,opus_usd,sonnet_usd,haiku_usd,total_usd,quota_5h_pct_before,quota_5h_pct_after,codex_reviews,review_findings,fix_rounds,wall_minutes,notes
+T1,2026-12-14,my-repo,lean-agents,M,yes,0.00,0.00,0.00,0.00,0,0,0,0,0,0,
+T2,2026-12-14,my-repo,all-opus,M,yes,0.00,0.00,0.00,0.00,0,0,0,0,0,0,
