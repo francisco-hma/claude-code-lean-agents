@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 // lean-agents mechanical gate. Modes: `stop` (SubagentStop), `review` (PreToolUse on Bash).
-// Opt-in per task: without <repo>/.lean-agents/task every mode is silent. Fails open on internal errors.
+// State lives in the repository's git dir (`git rev-parse --git-path lean-agents`), never in the working tree,
+// so a clone or checkout cannot supply it. Opt-in per task: without the task file every mode is silent.
+// Fails open on internal errors.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const MAX_ATTEMPTS = 2;
 const TAIL_LINES = 40;
+const TAIL_BYTES = 64 * 1024;
 const MAX_REASON = 8192;
 const MAX_LIST = 40;
 const MAX_TIMEOUT = 840; // the hook's own timeout is 900 s
@@ -19,10 +23,19 @@ function git(cwd, args, raw = false) {
 }
 
 const nul = (s) => (s ? s.split('\0').filter(Boolean) : []);
+const bytes = (s) => Buffer.byteLength(s);
+
+// Cut s to at most max UTF-8 bytes, never splitting a character.
+function cut(s, max) {
+  if (bytes(s) <= max) return s;
+  let r = Buffer.from(s).subarray(0, Math.max(0, max)).toString();
+  while (bytes(r) > max) r = r.slice(0, -1);
+  return r;
+}
 
 function clip(s, max) {
-  const b = Buffer.from(s);
-  return b.length <= max ? s : b.subarray(0, max).toString() + '\n[...truncated]';
+  const note = '\n[...truncated]';
+  return bytes(s) <= max ? s : cut(s, max - bytes(note)) + note;
 }
 
 function list(paths) {
@@ -30,52 +43,16 @@ function list(paths) {
   return shown.join('\n') + (paths.length > MAX_LIST ? `\n[... and ${paths.length - MAX_LIST} more]` : '');
 }
 
-// Shell-like tokenizer: quotes, backslashes and the operators ; & | as separate boundary tokens.
-function tokenize(cmd) {
-  const toks = [];
-  let cur = null;
-  let q = null;
-  const push = () => { if (cur !== null) toks.push(cur); cur = null; };
-  for (let i = 0; i < cmd.length; i++) {
-    const c = cmd[i];
-    if (q) {
-      if (c === q) q = null;
-      else if (c === '\\' && q === '"' && i + 1 < cmd.length) cur += cmd[++i];
-      else cur += c;
-    } else if (c === '"' || c === "'") { q = c; cur = cur ?? ''; }
-    else if (c === '\\' && i + 1 < cmd.length) cur = (cur ?? '') + cmd[++i];
-    else if (/\s/.test(c)) push();
-    else if (c === ';' || c === '&' || c === '|') { push(); toks.push(';'); }
-    else cur = (cur ?? '') + c;
-  }
-  push();
-  return toks;
-}
-
-const VALUE_OPTS = new Set(['--cwd', '-C', '--base', '--model', '--scope', '--effort']);
-
-// Returns { found, cwd } for a codex-companion adversarial-review invocation.
-function parseReview(cmd, hookCwd) {
-  const toks = tokenize(cmd);
-  const i = toks.findIndex((t) => t.endsWith('codex-companion.mjs'));
-  if (i < 0) return { found: false };
-  let j = i + 1;
-  while (j < toks.length && toks[j] !== 'adversarial-review' && toks[j] !== ';') j++;
-  if (toks[j] !== 'adversarial-review') return { found: false };
-  let cwd = null;
-  for (j++; j < toks.length; j++) {
-    const t = toks[j];
-    if (t === ';' || t === '--' || !t.startsWith('-')) break;
-    if (t.startsWith('--cwd=')) cwd = t.slice(6);
-    else if (t === '--cwd' || t === '-C') { cwd = toks[j + 1] ?? null; j++; }
-    else if (VALUE_OPTS.has(t)) j++;
-  }
-  const base = cwd === null ? hookCwd : path.resolve(hookCwd || process.cwd(), cwd);
-  return { found: true, cwd: base };
-}
-
 function repoRoot(cwd) {
   return cwd && fs.existsSync(cwd) ? git(cwd, ['rev-parse', '--show-toplevel']) : null;
+}
+
+// Per-worktree gate folder inside the git dir, resolved with realpath.
+function gateDir(root) {
+  const p = git(root, ['rev-parse', '--git-path', 'lean-agents']);
+  if (!p) return null;
+  const abs = path.resolve(root, p);
+  try { return fs.realpathSync(abs); } catch { return path.join(fs.realpathSync(path.dirname(abs)), path.basename(abs)); }
 }
 
 function parseTask(text) {
@@ -103,27 +80,38 @@ function globToRegex(glob) {
 }
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
-const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
-const block = (reason) => out({ decision: 'block', reason });
-
-function ensureExclude(root) {
-  const p = git(root, ['rev-parse', '--git-path', 'info/exclude']);
-  if (!p) return;
-  const file = path.resolve(root, p);
-  const cur = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-  if (cur.split('\n').some((l) => l.trim() === '.lean-agents/')) return;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, (cur && !cur.endsWith('\n') ? '\n' : '') + '.lean-agents/\n');
-}
-
-const notGate = (p) => !p.startsWith('.lean-agents/');
 
 function readState(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
 const dirty = (root) => nul(git(root, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'], true))
-  .map((l) => l.slice(3)).filter(notGate);
+  .map((l) => l.slice(3));
+
+function readText(file) {
+  try { return fs.readFileSync(file, 'utf8'); } catch { return null; }
+}
+
+// Last TAIL_LINES lines from at most the last TAIL_BYTES of the log, read through a file handle.
+function logTail(logPath) {
+  const fd = fs.openSync(logPath, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const len = Math.min(size, TAIL_BYTES);
+    const buf = Buffer.alloc(len);
+    let got = 0;
+    while (got < len) {
+      const n = fs.readSync(fd, buf, got, len - got, size - len + got);
+      if (n <= 0) break;
+      got += n;
+    }
+    const lines = buf.subarray(0, got).toString().split('\n');
+    if (lines.length && lines[lines.length - 1] === '') lines.pop(); // final newline, if any
+    return lines.slice(-TAIL_LINES).join('\n');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 function runCheck(root, command, timeoutSec, logPath) {
   return new Promise((resolve) => {
@@ -144,44 +132,52 @@ function runCheck(root, command, timeoutSec, logPath) {
   });
 }
 
-async function stop(input) {
+// Whole reason, truncation note included, stays within MAX_REASON bytes.
+function blockReason(attempts, failures, logPath) {
+  const head = `lean-agents gate: attempt ${attempts} of ${MAX_ATTEMPTS} failed.\n\n`;
+  const foot = '\n\nFix these and close again. Do not edit the gate\'s files in the git dir.';
+  const note = `\n[...truncated; full log: ${clip(logPath, 1024)}]`;
+  let body = failures.join('\n\n');
+  const room = MAX_REASON - bytes(head) - bytes(foot);
+  if (bytes(body) > room) body = cut(body, room - bytes(note)) + note;
+  return head + body + foot;
+}
+
+// hooks.afterSnapshot is a test seam: it runs right after HEAD is captured.
+export async function stop(input, hooks = {}) {
   const root = repoRoot(input.cwd);
-  if (!root) return;
-  const dir = path.join(root, '.lean-agents');
+  if (!root) return null;
+  const dir = gateDir(root);
+  if (!dir) return null;
   const taskFile = path.join(dir, 'task');
-  if (!fs.existsSync(taskFile)) return;
-  if (git(root, ['ls-files', '--error-unmatch', '--', '.lean-agents/task']) !== null) {
-    block('lean-agents gate: .lean-agents/task is tracked by git, so it may not come from the coordinator. The gate refuses to run its check. Ask the coordinator to untrack it (git rm --cached) and rewrite it.');
-    return;
-  }
-  const raw = fs.readFileSync(taskFile, 'utf8');
+  const raw = readText(taskFile);
+  if (raw === null) return null;
   const task = parseTask(raw);
-  if (!task.base) {
-    block('lean-agents gate: malformed .lean-agents/task (missing "base:"). Ask the coordinator to fix it.');
-    return;
-  }
-  ensureExclude(root);
+  if (!task.base) return { decision: 'block', reason: 'lean-agents gate: malformed task file (missing "base:"). Ask the coordinator to fix it.' };
   const hash = sha256(raw);
+
+  // Snapshot first: everything below is measured against this commit.
+  const head0 = git(root, ['rev-parse', '--verify', '-q', 'HEAD']) || '';
+  if (hooks.afterSnapshot) hooks.afterSnapshot();
 
   const failures = [];
   const allowed = (task.allowed || '').split(/\s+/).filter(Boolean).map(globToRegex);
   // --no-renames: a move reports both source and destination, so both are checked against the scope.
-  const tracked = git(root, ['diff', '--no-renames', '-z', '--name-only', task.base], true);
-  if (tracked === null) failures.push(`Base "${task.base}" is not a valid revision.`);
+  const tracked = head0 ? git(root, ['diff', '--no-renames', '-z', '--name-only', task.base, head0, '--'], true) : null;
+  if (tracked === null) failures.push(`Base "${clip(task.base, 200)}" is not a valid revision, or HEAD has no commit.`);
   const untracked = git(root, ['ls-files', '-z', '--others', '--exclude-standard'], true);
-  const changed = [...new Set([...nul(tracked), ...nul(untracked)])].filter(notGate);
+  const changed = [...new Set([...nul(tracked), ...nul(untracked)])];
   const outside = changed.filter((p) => !allowed.some((re) => re.test(p)));
-  if (outside.length) failures.push(`Files outside the allowed list (${task.allowed || 'none'}):\n${list(outside)}`);
+  if (outside.length) failures.push(`Files outside the allowed list (${clip(task.allowed || 'none', 500)}):\n${list(outside)}`);
 
   const pending = dirty(root);
   if (pending.length) failures.push(`Uncommitted work: commit your work before closing; the closing report needs a final SHA.\n${list(pending)}`);
 
+  fs.mkdirSync(dir, { recursive: true });
+  const logPath = path.join(dir, 'last-check.log');
   let checkSeconds = 0;
-  const head0 = git(root, ['rev-parse', 'HEAD']) || '';
   // The check runs only when scope and tree are already clean.
   if (task.check && !failures.length) {
-    fs.mkdirSync(dir, { recursive: true });
-    const logPath = path.join(dir, 'last-check.log');
     let timeout = Number(task.timeout) || 600;
     const clamped = Math.min(Math.max(timeout, 1), MAX_TIMEOUT);
     if (clamped !== timeout) process.stderr.write(`lean-agents gate: timeout ${timeout}s clamped to ${clamped}s\n`);
@@ -189,16 +185,18 @@ async function stop(input) {
     const r = await runCheck(root, task.check, timeout, logPath);
     checkSeconds = r.seconds;
     if (r.timedOut || r.status !== 0) {
-      const tail = clip(fs.readFileSync(logPath, 'utf8').split('\n').slice(-TAIL_LINES - 1).join('\n').trim(), 4000);
-      failures.push(`Check failed (${r.timedOut ? `timeout after ${timeout}s` : `exit ${r.status}`}): ${clip(task.check, 500)}\nLast ${TAIL_LINES} lines (full log: .lean-agents/last-check.log):\n${tail}`);
-    } else {
-      const headNow = git(root, ['rev-parse', 'HEAD']) || '';
-      let rawNow = null;
-      try { rawNow = fs.readFileSync(taskFile, 'utf8'); } catch { /* removed */ }
-      const left = dirty(root);
-      if (headNow !== head0 || rawNow === null || sha256(rawNow) !== hash || left.length) {
-        failures.push(`The check changed the tree or HEAD moved (HEAD ${head0.slice(0, 12)} -> ${headNow.slice(0, 12)}; task file ${rawNow !== null && sha256(rawNow) === hash ? 'unchanged' : 'changed'}). A check must not modify files or commit.${left.length ? `\n${list(left)}` : ''}`);
-      }
+      let tail;
+      try { tail = logTail(logPath); } catch (e) { tail = `(could not read the log: ${clip(String(e && e.message), 200)})`; }
+      failures.push(`Check failed (${r.timedOut ? `timeout after ${timeout}s` : `exit ${r.status}`}): ${clip(task.check, 500)}\nLast ${TAIL_LINES} lines (full log: ${logPath}):\n${tail}`);
+    }
+  }
+  if (!failures.length) {
+    // Only the snapshot may be approved: HEAD, task and tree must still match it.
+    const headNow = git(root, ['rev-parse', '--verify', '-q', 'HEAD']) || '';
+    const rawNow = readText(taskFile);
+    const left = dirty(root);
+    if (headNow !== head0 || rawNow === null || sha256(rawNow) !== hash || left.length) {
+      failures.push(`The tree changed or HEAD moved while the gate ran (HEAD ${head0.slice(0, 12)} -> ${headNow.slice(0, 12)}; task file ${rawNow !== null && sha256(rawNow) === hash ? 'unchanged' : 'changed'}). A check must not modify files or commit.${left.length ? `\n${list(left)}` : ''}`);
     }
   }
 
@@ -213,42 +211,182 @@ async function stop(input) {
     attempts = prevAttempts + 1;
     if (attempts < MAX_ATTEMPTS) { st = 'failed'; blocking = true; } else st = 'blocked';
   }
-  fs.mkdirSync(dir, { recursive: true });
   const now = new Date().toISOString();
   fs.writeFileSync(stateFile, JSON.stringify({ task_hash: hash, attempts, status: st, head: head0, updated: now }, null, 2) + '\n');
   const csv = path.join(dir, 'gate-log.csv');
   const header = fs.existsSync(csv) ? '' : 'timestamp,task_hash,attempt,status,head,check_seconds\n';
   fs.appendFileSync(csv, `${header}${now},${hash.slice(0, 12)},${attempts},${st},${head0.slice(0, 12)},${checkSeconds}\n`);
-  if (blocking) block(clip(`lean-agents gate: attempt ${attempts} of ${MAX_ATTEMPTS} failed.\n\n${failures.join('\n\n')}\n\nFix these and close again. Do not edit .lean-agents/.`, MAX_REASON));
+  return blocking ? { decision: 'block', reason: blockReason(attempts, failures, logPath) } : null;
 }
 
-function review(input) {
-  const cmd = (input.tool_input && input.tool_input.command) || '';
-  const p = parseReview(cmd, input.cwd);
-  if (!p.found) return;
-  const root = repoRoot(p.cwd);
-  if (!root) return;
-  const taskFile = path.join(root, '.lean-agents', 'task');
-  if (!fs.existsSync(taskFile)) return;
-  const head = git(root, ['rev-parse', 'HEAD']) || '';
-  const deny = (reason) => out({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
-  if (git(root, ['ls-files', '--error-unmatch', '--', '.lean-agents/task']) !== null) {
-    deny('lean-agents gate: .lean-agents/task is tracked by git and is not trusted; untrack it and rerun the gate before the Codex review.');
-    return;
+// POSIX-shell-like tokenizer: quotes, backslash escapes, backslash-newline continuation removed;
+// unquoted ; & | and newline become ';' boundary tokens. No expansion is performed.
+export function tokenize(cmd) {
+  const toks = [];
+  let cur = null;
+  let q = null;
+  const push = () => { if (cur !== null) toks.push(cur); cur = null; };
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (q === "'") {
+      if (c === "'") q = null; else cur += c;
+    } else if (q === '"') {
+      if (c === '"') q = null;
+      else if (c === '\\' && i + 1 < cmd.length) {
+        const n = cmd[i + 1];
+        if (n === '\n') i++;
+        else if ('$`"\\'.includes(n)) { cur += n; i++; } else cur += c;
+      } else cur += c;
+    } else if (c === '\\' && i + 1 < cmd.length) {
+      const n = cmd[++i];
+      if (n !== '\n') cur = (cur ?? '') + n;
+    } else if (c === '"' || c === "'") { q = c; cur = cur ?? ''; }
+    else if (c === '\n' || c === ';' || c === '&' || c === '|') { push(); toks.push(';'); }
+    else if (/\s/.test(c)) push();
+    else cur = (cur ?? '') + c;
   }
-  const state = readState(path.join(root, '.lean-agents', 'gate.json'));
-  const hash = sha256(fs.readFileSync(taskFile, 'utf8'));
-  if (state && state.status === 'passed' && state.head === head && state.task_hash === hash) return;
-  deny(`lean-agents gate: mechanical checks have not passed on HEAD ${head.slice(0, 12)}; run them before the Codex review.`);
+  push();
+  return toks;
 }
 
-try {
-  const mode = process.argv[2];
-  let input = {};
-  try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { /* empty stdin */ }
-  if (mode === 'stop') await stop(input);
-  else if (mode === 'review') review(input);
-} catch (e) {
-  process.stderr.write(`lean-agents gate: internal error, failing open: ${e && e.message}\n`);
+// Ported verbatim from the Codex companion (scripts/lib/args.mjs, plugin 1.0.6).
+function parseArgs(argv, config = {}) {
+  const valueOptions = new Set(config.valueOptions ?? []);
+  const booleanOptions = new Set(config.booleanOptions ?? []);
+  const aliasMap = config.aliasMap ?? {};
+  const options = {};
+  const positionals = [];
+  let passthrough = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index];
+    if (passthrough) { positionals.push(token); continue; }
+    if (token === '--') { passthrough = true; continue; }
+    if (!token.startsWith('-') || token === '-') { positionals.push(token); continue; }
+    if (token.startsWith('--')) {
+      const [rawKey, inlineValue] = token.slice(2).split('=', 2);
+      const key = aliasMap[rawKey] ?? rawKey;
+      if (booleanOptions.has(key)) { options[key] = inlineValue === undefined ? true : inlineValue !== 'false'; continue; }
+      if (valueOptions.has(key)) {
+        const nextValue = inlineValue ?? argv[index + 1];
+        if (nextValue === undefined) throw new Error(`Missing value for --${rawKey}`);
+        options[key] = nextValue;
+        if (inlineValue === undefined) index += 1;
+        continue;
+      }
+      positionals.push(token);
+      continue;
+    }
+    const shortKey = token.slice(1);
+    const key = aliasMap[shortKey] ?? shortKey;
+    if (booleanOptions.has(key)) { options[key] = true; continue; }
+    if (valueOptions.has(key)) {
+      const nextValue = argv[index + 1];
+      if (nextValue === undefined) throw new Error(`Missing value for -${shortKey}`);
+      options[key] = nextValue;
+      index += 1;
+      continue;
+    }
+    positionals.push(token);
+  }
+  return { options, positionals };
 }
-process.exitCode = 0; // no process.exit: let stdout drain when it is a pipe
+
+// Ported verbatim from the Codex companion (scripts/lib/args.mjs, plugin 1.0.6).
+function splitRawArgumentString(raw) {
+  const tokens = [];
+  let current = '';
+  let quote = null;
+  let escaping = false;
+  for (const character of raw) {
+    if (escaping) { current += character; escaping = false; continue; }
+    if (character === '\\') { escaping = true; continue; }
+    if (quote) { if (character === quote) quote = null; else current += character; continue; }
+    if (character === "'" || character === '"') { quote = character; continue; }
+    if (/\s/.test(character)) { if (current) { tokens.push(current); current = ''; } continue; }
+    current += character;
+  }
+  if (escaping) current += '\\';
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+// normalizeArgv + parseCommandInput from codex-companion.mjs, with the review commands' config.
+function parseReviewArgs(argv) {
+  const norm = argv.length === 1 ? (argv[0] && argv[0].trim() ? splitRawArgumentString(argv[0]) : []) : argv;
+  return parseArgs(norm, {
+    valueOptions: ['base', 'scope', 'model', 'cwd'],
+    booleanOptions: ['json', 'background', 'wait'],
+    aliasMap: { C: 'cwd', m: 'model' },
+  });
+}
+
+const REVIEW_SUBCOMMANDS = new Set(['adversarial-review', 'review']);
+
+// Returns null (not a review command) or a list of { cwd } per review invocation; cwd null = not usable.
+export function reviewTargets(cmd) {
+  if (!cmd.includes('codex-companion.mjs') || !/review/.test(cmd)) return null;
+  const toks = tokenize(cmd);
+  const targets = [];
+  let sawScript = false;
+  for (let i = 0; i < toks.length; i++) {
+    if (!toks[i].endsWith('codex-companion.mjs')) continue;
+    sawScript = true;
+    if (!REVIEW_SUBCOMMANDS.has(toks[i + 1])) continue;
+    let end = i + 2;
+    while (end < toks.length && toks[end] !== ';') end++;
+    let cwd = null;
+    try { cwd = parseReviewArgs(toks.slice(i + 2, end)).options.cwd ?? null; } catch { cwd = null; }
+    targets.push({ cwd });
+  }
+  // Mentions the companion and a review but in a form we cannot read (e.g. wrapped in another shell): not usable.
+  if (!sawScript) return [{ cwd: null }];
+  return targets.length ? targets : null;
+}
+
+const literalAbsolute = (p) => typeof p === 'string' && path.isAbsolute(p) && !/[$`~]/.test(p);
+
+export function review(input) {
+  const cmd = (input.tool_input && input.tool_input.command) || '';
+  const targets = reviewTargets(cmd);
+  if (!targets) return null;
+  const deny = (reason) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
+  for (const t of targets) {
+    if (!literalAbsolute(t.cwd)) return deny('lean-agents gate: give the review an explicit absolute --cwd so the gate can check the right repository.');
+  }
+  for (const t of targets) {
+    const root = repoRoot(path.resolve(t.cwd));
+    if (!root) continue;
+    const dir = gateDir(root);
+    if (!dir) continue;
+    const raw = readText(path.join(dir, 'task'));
+    if (raw === null) continue;
+    const head = git(root, ['rev-parse', '--verify', '-q', 'HEAD']) || '';
+    const state = readState(path.join(dir, 'gate.json'));
+    if (!(state && state.status === 'passed' && state.head === head && state.task_hash === sha256(raw))) {
+      return deny(`lean-agents gate: mechanical checks have not passed on HEAD ${head.slice(0, 12)} in ${clip(root, 500)}; run them before the Codex review.`);
+    }
+    if (dirty(root).length) {
+      return deny(`lean-agents gate: ${clip(root, 500)} has uncommitted changes the gate has not checked; commit them and let the gate pass before the Codex review.`);
+    }
+  }
+  return null;
+}
+
+async function main() {
+  try {
+    const mode = process.argv[2];
+    let input = {};
+    try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { /* empty stdin */ }
+    let res = null;
+    if (mode === 'stop') res = await stop(input);
+    else if (mode === 'review') res = review(input);
+    if (res) process.stdout.write(JSON.stringify(res) + '\n');
+  } catch (e) {
+    process.stderr.write(`lean-agents gate: internal error, failing open: ${e && e.message}\n`);
+  }
+  process.exitCode = 0; // no process.exit: let stdout drain when it is a pipe
+}
+
+let isMain = false;
+try { isMain = !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { /* imported */ }
+if (isMain) await main();

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const GATE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'gate.mjs');
+const gateMod = await import(GATE);
 
 function sh(cwd, cmd) {
   const r = spawnSync('sh', ['-c', cmd], { cwd, encoding: 'utf8' });
@@ -22,11 +23,11 @@ function mkRepo() {
   return { dir, base: sh(dir, 'git rev-parse HEAD') };
 }
 
-// The coordinator excludes .lean-agents/ when it writes the task file (see SKILL.md); pass exclude=false to leave that to the gate.
-function task(dir, fields, exclude = true) {
-  if (exclude) fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), '.lean-agents/\n');
-  fs.mkdirSync(path.join(dir, '.lean-agents'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.lean-agents', 'task'), Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join('\n') + '\n');
+// The gate folder lives in the git dir, as the coordinator writes it (see SKILL.md).
+const gdir = (dir) => path.resolve(dir, sh(dir, 'git rev-parse --git-path lean-agents'));
+function task(dir, fields) {
+  fs.mkdirSync(gdir(dir), { recursive: true });
+  fs.writeFileSync(path.join(gdir(dir), 'task'), Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join('\n') + '\n');
 }
 
 function run(mode, input) {
@@ -34,16 +35,20 @@ function run(mode, input) {
   return { code: r.status, out: r.stdout.trim() ? JSON.parse(r.stdout) : null, err: r.stderr };
 }
 const stop = (dir) => run('stop', { cwd: dir, agent_type: 'lean-agents:builder' });
-const gate = (dir) => JSON.parse(fs.readFileSync(path.join(dir, '.lean-agents', 'gate.json'), 'utf8'));
+const gate = (dir) => JSON.parse(fs.readFileSync(path.join(gdir(dir), 'gate.json'), 'utf8'));
 const commitFile = (dir, f, c = 'x\n') => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), c); sh(dir, `git add -A && git commit -qm "${f}"`); };
 const reviewCmd = (dir, extra = '') => ({ cwd: os.tmpdir(), tool_input: { command: `node /x/codex-companion.mjs adversarial-review --wait --cwd ${dir} ${extra}` } });
+const verdict = (command, cwd = os.tmpdir()) => {
+  const o = run('review', { cwd, tool_input: { command } }).out;
+  return o ? o.hookSpecificOutput.permissionDecision : 'allow';
+};
 
 test('no task file: silent, no files created', () => {
   const { dir } = mkRepo();
   const r = stop(dir);
   assert.equal(r.code, 0);
   assert.equal(r.out, null);
-  assert.equal(fs.existsSync(path.join(dir, '.lean-agents')), false);
+  assert.equal(fs.existsSync(gdir(dir)), false);
   assert.equal(run('review', reviewCmd(dir)).out, null);
 });
 
@@ -55,9 +60,9 @@ test('malformed task file blocks', () => {
   assert.match(r.out.reason, /missing "base:"/);
 });
 
-test('pass: exit 0, no output, status passed, csv written, exclude updated', () => {
+test('pass: exit 0, no output, status passed, csv written, working tree untouched', () => {
   const { dir, base } = mkRepo();
-  task(dir, { base, allowed: 'src/**', check: 'true' }, false);
+  task(dir, { base, allowed: 'src/**', check: 'true' });
   fs.mkdirSync(path.join(dir, 'src', 'x'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'src', 'x', 'y.js'), 'x\n');
   sh(dir, 'git add src && git commit -qm y');
@@ -67,14 +72,11 @@ test('pass: exit 0, no output, status passed, csv written, exclude updated', () 
   const g = gate(dir);
   assert.equal(g.status, 'passed');
   assert.equal(g.head, sh(dir, 'git rev-parse HEAD'));
-  const csv = fs.readFileSync(path.join(dir, '.lean-agents', 'gate-log.csv'), 'utf8').split('\n');
+  const csv = fs.readFileSync(path.join(gdir(dir), 'gate-log.csv'), 'utf8').split('\n');
   assert.equal(csv[0], 'timestamp,task_hash,attempt,status,head,check_seconds');
   assert.equal(csv.length, 3);
-  const exclude = fs.readFileSync(path.join(dir, '.git', 'info', 'exclude'), 'utf8');
-  assert.match(exclude, /^\.lean-agents\/$/m);
-  stop(dir);
-  const again = fs.readFileSync(path.join(dir, '.git', 'info', 'exclude'), 'utf8');
-  assert.equal(again.match(/\.lean-agents\//g).length, 1);
+  assert.equal(sh(dir, 'git status --porcelain --untracked-files=all'), '');
+  assert.ok(fs.existsSync(path.join(dir, '.git', 'lean-agents', 'gate.json')));
 });
 
 test('check failure: block with tail of at most 40 lines', () => {
@@ -89,7 +91,16 @@ test('check failure: block with tail of at most 40 lines', () => {
   const numeric = r.out.reason.split('\n').filter((l) => /^\d+$/.test(l));
   assert.ok(numeric.length <= 40);
   assert.equal(gate(dir).status, 'failed');
-  assert.match(fs.readFileSync(path.join(dir, '.lean-agents', 'last-check.log'), 'utf8'), /^1\n/);
+  assert.match(fs.readFileSync(path.join(gdir(dir), 'last-check.log'), 'utf8'), /^1\n/);
+});
+
+test('check failure without a final newline: exactly the last 40 lines', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: 'a.txt', check: 'seq 1 99; printf 100; exit 3' });
+  const r = stop(dir);
+  const numeric = r.out.reason.split('\n').filter((l) => /^\d+$/.test(l)).map(Number);
+  assert.deepEqual(numeric, Array.from({ length: 40 }, (_, i) => 61 + i));
+  assert.ok(Buffer.byteLength(r.out.reason) <= 8192);
 });
 
 test('scope violation on a committed file', () => {
@@ -103,13 +114,13 @@ test('scope violation on a committed file', () => {
   assert.doesNotMatch(r.out.reason, /src\/ok\.js/);
 });
 
-test('untracked out-of-scope file is a violation; .lean-agents is ignored', () => {
+test('untracked out-of-scope file is a violation', () => {
   const { dir, base } = mkRepo();
   task(dir, { base, allowed: 'a.txt' });
   fs.writeFileSync(path.join(dir, 'stray.txt'), 's');
   const r = stop(dir);
   assert.match(r.out.reason, /stray\.txt/);
-  assert.doesNotMatch(r.out.reason, /\.lean-agents\/task/);
+  assert.doesNotMatch(r.out.reason, /lean-agents\/task/);
 });
 
 test('uncommitted work blocks with commit message', () => {
@@ -173,34 +184,23 @@ test('review: non-review Bash commands are silent', () => {
   assert.equal(run('review', { cwd: dir, tool_input: { command: 'node codex-companion.mjs status' } }).out, null);
 });
 
-test('review: --cwd parsing (plain, quoted) and fallback to hook cwd', () => {
-  const { dir, base } = mkRepo();
-  task(dir, { base, allowed: 'a.txt' });
-  const other = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-other-')));
-  const deny = (o) => o && o.hookSpecificOutput.permissionDecision === 'deny';
-  assert.ok(deny(run('review', reviewCmd(dir)).out));
-  assert.ok(deny(run('review', { cwd: other, tool_input: { command: `node codex-companion.mjs adversarial-review --cwd "${dir}" --base x` } }).out));
-  assert.ok(deny(run('review', { cwd: other, tool_input: { command: `node codex-companion.mjs adversarial-review --cwd '${dir}'` } }).out));
-  assert.equal(run('review', { cwd: other, tool_input: { command: 'node codex-companion.mjs adversarial-review --wait' } }).out, null);
-  assert.ok(deny(run('review', { cwd: dir, tool_input: { command: 'node codex-companion.mjs adversarial-review --wait' } }).out));
-});
-
 test('fails open on garbage input', () => {
   const r = spawnSync('node', [GATE, 'stop'], { input: 'not json', encoding: 'utf8' });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, '');
 });
 
-test('tracked task file: refuses to act and does not run the check', () => {
+test('a tracked .lean-agents/task in the working tree is ignored: the check does not run', () => {
   const { dir, base } = mkRepo();
   const marker = path.join(dir, 'ran');
-  task(dir, { base, allowed: '**', check: `touch ${marker}` });
+  fs.mkdirSync(path.join(dir, '.lean-agents'));
+  fs.writeFileSync(path.join(dir, '.lean-agents', 'task'), `base: ${base}\nallowed: **\ncheck: touch ${marker}\n`);
   sh(dir, 'git add -f .lean-agents/task && git commit -qm shipped-task');
   const r = stop(dir);
-  assert.equal(r.out.decision, 'block');
-  assert.match(r.out.reason, /tracked by git/);
+  assert.equal(r.out, null);
   assert.equal(fs.existsSync(marker), false);
-  assert.equal(run('review', reviewCmd(dir)).out.hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal(fs.existsSync(gdir(dir)), false);
+  assert.equal(run('review', reviewCmd(dir)).out, null);
 });
 
 test('rename of an out-of-scope file into an allowed path fails', () => {
@@ -233,7 +233,7 @@ test('a check that leaves a modified file fails', () => {
   task(dir, { base, allowed: 'a.txt', check: 'echo changed >> a.txt' });
   const r = stop(dir);
   assert.equal(r.out.decision, 'block');
-  assert.match(r.out.reason, /check changed the tree or HEAD moved/);
+  assert.match(r.out.reason, /tree changed or HEAD moved/);
   assert.equal(gate(dir).status, 'failed');
 });
 
@@ -242,7 +242,7 @@ test('a check that commits (HEAD moves) fails', () => {
   task(dir, { base, allowed: 'a.txt', check: 'git commit -q --allow-empty -m sneaky' });
   const r = stop(dir);
   assert.equal(r.out.decision, 'block');
-  assert.match(r.out.reason, /check changed the tree or HEAD moved/);
+  assert.match(r.out.reason, /tree changed or HEAD moved/);
   assert.notEqual(gate(dir).status, 'passed');
 });
 
@@ -273,38 +273,102 @@ test('output: one huge line and a long scope list stay under 8 KB and the JSON p
   const r = spawnSync('node', [GATE, 'stop'], { input: JSON.stringify({ cwd: dir }), encoding: 'utf8' });
   const o = JSON.parse(r.stdout);
   assert.equal(o.decision, 'block');
-  assert.ok(Buffer.byteLength(o.reason) <= 8300, String(Buffer.byteLength(o.reason)));
-  assert.match(o.reason, /truncated|last-check\.log/);
+  assert.ok(Buffer.byteLength(o.reason) <= 8192, String(Buffer.byteLength(o.reason)));
+  assert.match(o.reason, /truncated; full log: .*last-check\.log\]/);
+  assert.match(o.reason, /Fix these and close again/);
   const d2 = mkRepo();
   task(d2.dir, { base: d2.base, allowed: 'a.txt' });
   for (let i = 0; i < 300; i++) fs.writeFileSync(path.join(d2.dir, `f${i}-${'y'.repeat(100)}.txt`), 'z');
   const r2 = spawnSync('node', [GATE, 'stop'], { input: JSON.stringify({ cwd: d2.dir }), encoding: 'utf8' });
   const o2 = JSON.parse(r2.stdout);
-  assert.ok(Buffer.byteLength(o2.reason) <= 8300);
+  assert.ok(Buffer.byteLength(o2.reason) <= 8192);
   assert.match(o2.reason, /and \d+ more/);
 });
 
-test('review: target parsing with two repos in different states', () => {
+test('HEAD moving between the snapshot and the check is never approved', async () => {
+  // Deterministic: the in-process test seam commits an out-of-scope file right after HEAD is captured.
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: 'a.txt', check: 'true' });
+  const res = await gateMod.stop({ cwd: dir }, { afterSnapshot: () => commitFile(dir, 'outside.txt') });
+  assert.equal(res.decision, 'block');
+  assert.match(res.reason, /HEAD moved/);
+  assert.equal(gate(dir).status, 'failed');
+  assert.notEqual(gate(dir).head, sh(dir, 'git rev-parse HEAD'));
+});
+
+test('parallel worktrees keep separate gate state', () => {
+  const { dir, base } = mkRepo();
+  const wt = `${dir}-wt`;
+  sh(dir, `git worktree add -q -b side ${wt}`);
+  task(dir, { base, allowed: 'a.txt', check: 'true' });
+  assert.equal(stop(wt).out, null);
+  assert.equal(fs.existsSync(path.join(gdir(wt), 'gate.json')), false);
+  task(wt, { base, allowed: 'a.txt', check: 'false' });
+  assert.equal(stop(wt).out.decision, 'block');
+  assert.equal(stop(dir).out, null);
+  assert.equal(gate(dir).status, 'passed');
+  assert.equal(gate(wt).status, 'failed');
+});
+
+test('review: target parsing follows the companion, with two repos in different states', () => {
   const a = mkRepo(); // task, not passed -> deny
   task(a.dir, { base: a.base, allowed: 'a.txt' });
   const b = mkRepo(); // task, passed -> allow
   task(b.dir, { base: b.base, allowed: 'a.txt', check: 'true' });
   assert.equal(stop(b.dir).out, null);
-  const verdict = (cwd, command) => {
-    const o = run('review', { cwd, tool_input: { command: `node /x/codex-companion.mjs adversarial-review ${command}` } }).out;
-    return o ? o.hookSpecificOutput.permissionDecision : 'allow';
-  };
-  assert.equal(verdict(a.dir, `--cwd ${b.dir}`), 'allow');
-  assert.equal(verdict(a.dir, `--cwd=${b.dir}`), 'allow');
-  assert.equal(verdict(a.dir, `-C ${b.dir}`), 'allow');
-  assert.equal(verdict(a.dir, `--wait --cwd "${b.dir}" --base x`), 'allow');
-  assert.equal(verdict(b.dir, `--cwd ${a.dir}`), 'deny');
-  assert.equal(verdict(b.dir, `-C ${a.dir}`), 'deny');
-  // relative path resolves against the hook cwd, not the hook process cwd
-  assert.equal(verdict(path.dirname(b.dir), `--cwd ./${path.basename(b.dir)}`), 'allow');
-  assert.equal(verdict(path.dirname(a.dir), `--cwd=${path.basename(a.dir)}`), 'deny');
-  // a --cwd inside the focus text (after the first positional) is ignored
-  assert.equal(verdict(b.dir, `--wait "Contract: x" --cwd ${a.dir}`), 'allow');
-  assert.equal(verdict(b.dir, `--wait "see --cwd ${a.dir} for details"`), 'allow');
-  assert.equal(verdict(a.dir, `--wait "see --cwd ${b.dir}"`), 'deny');
+  const cmd = (args) => `node /x/codex-companion.mjs adversarial-review ${args}`;
+  // the documented multi-line invocation
+  const documented = (repo) => `node /p/scripts/codex-companion.mjs adversarial-review --wait \\\n  --cwd ${repo} --base ${b.base} --model m \\\n  "Contract: /c.md. Review compliance and quality."`;
+  assert.equal(verdict(documented(b.dir), a.dir), 'allow');
+  assert.equal(verdict(documented(a.dir), b.dir), 'deny');
+  assert.equal(verdict(cmd(`--cwd ${b.dir}`), a.dir), 'allow');
+  assert.equal(verdict(cmd(`--cwd=${b.dir}`)), 'allow');
+  assert.equal(verdict(cmd(`--cwd=${a.dir}`)), 'deny');
+  assert.equal(verdict(cmd(`-C ${b.dir}`)), 'allow');
+  assert.equal(verdict(cmd(`-C ${a.dir}`)), 'deny');
+  assert.equal(verdict(cmd(`--wait --cwd "${b.dir}" --base x`)), 'allow');
+  // -m takes a value, so it cannot swallow --cwd
+  assert.equal(verdict(cmd(`-m gpt --cwd ${a.dir}`)), 'deny');
+  assert.equal(verdict(cmd(`-m gpt --cwd ${b.dir}`)), 'allow');
+  // options after the focus text count, and the last value wins
+  assert.equal(verdict(cmd(`--wait "Contract: x" --cwd ${a.dir}`)), 'deny');
+  assert.equal(verdict(cmd(`--cwd ${a.dir} "focus" --cwd ${b.dir}`)), 'allow');
+  assert.equal(verdict(cmd(`--cwd ${b.dir} "focus" -C ${a.dir}`)), 'deny');
+  // after -- everything is focus text
+  assert.equal(verdict(cmd(`--cwd ${b.dir} -- --cwd ${a.dir}`)), 'allow');
+  // a quoted focus text containing --cwd is one positional
+  assert.equal(verdict(cmd(`--cwd ${b.dir} "see --cwd ${a.dir}"`)), 'allow');
+  // a single argument is re-split like the companion does
+  assert.equal(verdict(cmd(`"--wait --cwd ${a.dir}"`)), 'deny');
+  // the plain review subcommand is gated too
+  assert.equal(verdict(`node /x/codex-companion.mjs review --cwd ${a.dir}`), 'deny');
+  // any review in a compound command is checked
+  assert.equal(verdict(`${cmd(`--cwd ${b.dir}`)}; ${cmd(`--cwd ${a.dir}`)}`), 'deny');
+});
+
+test('review: no explicit literal absolute --cwd is denied', () => {
+  const b = mkRepo();
+  task(b.dir, { base: b.base, allowed: 'a.txt', check: 'true' });
+  assert.equal(stop(b.dir).out, null);
+  const cmd = (args) => `node /x/codex-companion.mjs adversarial-review ${args}`;
+  for (const args of ['--wait', '--cwd $PWD', '--cwd "$PWD"', `--cwd ${b.dir}/\`echo\``, '--cwd ~/repo', `--cwd ./${path.basename(b.dir)}`, '--cwd']) {
+    const o = run('review', { cwd: b.dir, tool_input: { command: cmd(args) } }).out;
+    assert.equal(o && o.hookSpecificOutput.permissionDecision, 'deny', args);
+    assert.match(o.hookSpecificOutput.permissionDecisionReason, /explicit absolute --cwd/);
+  }
+  assert.equal(verdict(`bash -c "node /x/codex-companion.mjs adversarial-review --cwd ${b.dir}"`), 'deny');
+  // a repository without a task file: no opinion once the target is explicit
+  const plain = mkRepo();
+  assert.equal(verdict(cmd(`--cwd ${plain.dir}`)), 'allow');
+});
+
+test('review: a dirty tree after passed is denied', () => {
+  const b = mkRepo();
+  task(b.dir, { base: b.base, allowed: 'a.txt', check: 'true' });
+  assert.equal(stop(b.dir).out, null);
+  assert.equal(run('review', reviewCmd(b.dir)).out, null);
+  fs.writeFileSync(path.join(b.dir, 'a.txt'), 'unchecked\n');
+  const o = run('review', reviewCmd(b.dir)).out;
+  assert.equal(o.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(o.hookSpecificOutput.permissionDecisionReason, /uncommitted changes/);
 });

@@ -1,5 +1,5 @@
 {
-  "description": "Lean agents mechanical gate: a builder cannot close a task whose checks fail, and Codex review runs only after they pass. Opt-in per task via .lean-agents/task.",
+  "description": "Lean agents mechanical gate: a builder cannot close a task whose checks fail, and Codex review runs only after they pass. Opt-in per task via a task file in the git dir (git rev-parse --git-path lean-agents/task).",
   "hooks": {
     "SubagentStop": [
       {

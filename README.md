@@ -37,7 +37,7 @@ Lean Agents is a Claude Code plugin that makes agentic development cheaper witho
 - **Written contracts: every delegated task says what done means.** A contract has eight fields: goal, out of scope, invariants, base SHA, allowed files, acceptance criteria each with a test command, what to read and what not to load, and what to return. The builder answers with a closing report (DONE, BLOCKED or NEEDS_CONTEXT, final SHA, the test output that proves it, files touched, doubts). A well-specified contract is what lets a cheaper model do the work.
 - **Review scaled to risk: whoever reviews did not build.** Codex reviews against the contract and the diff, never against the builder's conversation. Routine work is reviewed once per batch, critical work once per task with Codex's strongest model, and irreversible steps get Codex plus an Opus reviewer. Without Codex, review falls back to Superpowers' reviewer; it is never skipped.
 - **Context in layers and cache discipline: load only what the task needs.** Global rules, then the project's `AGENTS.md`, then the contract, then references read by range and cited as `path:line`. The model is chosen when a session starts and never switched midway, and context is never cut by size, only at independent task boundaries, so the prompt cache keeps working.
-- **A mechanical gate: checks that do not depend on the model.** When a task opts in, a hook refuses to let the builder close until its changes stay inside the allowed files, everything is committed and the project's own check command passes, and it denies the Codex review until they have. It reuses the check command the project already has and adds no new tools. The first failed close is blocked, the second hands the task to rescue.
+- **A mechanical gate: checks that do not depend on the model.** When a task opts in, a hook refuses to let the builder close until its changes stay inside the allowed files, everything is committed and the project's own check command passes, and it denies the Codex review until they have. It reuses the check command the project already has and adds no new tools. The exceptions, plainly: the first failed close is blocked; the second lets the builder stop with `blocked` and the task goes to a rescue, dispatched as the builder on Opus so it closes through the same gate; an internal gate error fails open; and approval is read from the gate state, never inferred from the builder stopping.
 
 Lean Agents builds on two projects: [Superpowers](https://github.com/obra/superpowers), whose subagent-driven development provides the plan → task → review loop, and the [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc), which provides the adversarial review. It changes who does each step of that loop, and how much each step costs.
 
@@ -77,16 +77,16 @@ flowchart LR
     R -->|"needs-attention"| B
     R -->|"approve"| C
     G -->|"2nd failure"| X["Rescue<br/>Opus"]
-    X --> R
+    X -->|"closes"| G
 ```
 
 1. **Plan.** An Opus session turns the idea into a plan, usually with Superpowers' planning skills. Hard decisions are made here, once, and written down.
 2. **Contract.** For each task, the coordinator writes or completes the contract. In Superpowers' subagent-driven development the task brief is the contract; the coordinator fills in what it lacks: invariants, allowed files, test commands and what not to load.
 3. **Explore, only if needed.** If the coordinator does not know where something is and finding it takes several searches, it sends the `explorer`. If it knows the file, it reads the range itself.
 4. **Build.** The `builder` implements exactly the contract from the given base SHA. Parallel builders each get their own git worktree.
-5. **Report.** The builder returns a closing report with the command it ran and the output that proves it. A claim without output does not count. If the project uses the mechanical gate (see [Configuration](#configuration)), the first failed close is blocked and the reasons go back to the builder; the second lets it stop with `blocked` in `.lean-agents/gate.json` and the task goes to rescue. An internal gate error fails open. The coordinator confirms approval in `.lean-agents/gate.json` (`status: passed` on the reported SHA), never from the builder stopping.
+5. **Report.** The builder returns a closing report with the command it ran and the output that proves it. A claim without output does not count. If the project uses the mechanical gate (see [Configuration](#configuration)), the first failed close is blocked and the reasons go back to the builder; the second lets it stop with `blocked` in the gate state and the task goes to rescue. An internal gate error fails open. The coordinator confirms approval in the gate state (`gate.json` in the git dir, `status: passed` on the reported SHA), never from the builder stopping.
 6. **Review.** Codex reviews the diff against the contract: compliance (every criterion met, nothing out of scope, nothing missing) and quality (defects, tests that really test, security, maintainability). A `needs-attention` verdict is fixed or escalated before the task closes.
-7. **Rescue.** If the builder reports BLOCKED or fails the same criterion twice, an Opus subagent receives the contract, the diff and the error, but not the failed trajectory.
+7. **Rescue.** If the builder reports BLOCKED or fails the same criterion twice, the `builder` agent is dispatched again with `model: opus`; it receives the contract, the diff and the error, but not the failed trajectory, and closes through the same gate.
 
 ### Two coordination modes on the same infrastructure
 
@@ -103,7 +103,7 @@ The model is chosen when the session starts. Switching models mid-conversation d
 |---|---|---|---|
 | `explorer` | Haiku | Only when finding something takes several searches or reads | Its model and read-only tool list |
 | `builder` | Sonnet | Every delegated implementation, delicate ones included | Its model, it cannot spawn agents, and the gate when a task file is present |
-| Rescue | Opus | After BLOCKED or two failures on one criterion | Guidance in the skill |
+| Rescue | Opus | After BLOCKED or two failures on one criterion | Guidance in the skill, and the gate, since it runs as the builder |
 | Reviewer | Codex | Every change, at the depth its risk needs | Guidance in the skill, a permission rule for the review command, and the gate, which denies the review until the checks pass |
 | Top-tier model | — | Only when the person asks | Guidance in the skill |
 
@@ -184,7 +184,7 @@ Everything is plain Markdown and Claude Code settings; there is no configuration
 | Builder model and effort | `agents/builder.md` frontmatter: `model`, `effort` | Sonnet, medium |
 | Explorer model, effort and tools | `agents/explorer.md` frontmatter | Haiku, medium, read-only tools |
 | Failures before rescue | Skill and shared rules | 2 on the same criterion |
-| Mechanical gate | `.lean-agents/task` at the repository root, written by the coordinator: `base`, `allowed`, `check`, optional `timeout` in seconds | Off until the file exists; timeout 600 |
+| Mechanical gate | The task file `$(git rev-parse --git-path lean-agents/task)`, in the git dir, never the working tree, written by the coordinator: `base`, `allowed`, `check`, optional `timeout` in seconds | Off until the file exists; timeout 600 |
 | Explorer budget | `agents/explorer.md` | Stops past ~100k tokens of context; handoff under ~2,000 tokens |
 | Codex model per tier | The `--model` passed to the review command | Standard for routine, strongest for critical and irreversible |
 | Review command permission | `~/.claude/settings.json` | Not set until you add it |

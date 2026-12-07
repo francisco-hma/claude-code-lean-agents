@@ -41,7 +41,7 @@ An illustrative contract in the format the `lean-agents` skill defines. The proj
 - `docs/`: nothing there is needed.
 - `todo/storage.py`: use its public `load_tasks()` without reading the rest.
 
-**Task file.** The coordinator also writes this to `.lean-agents/task` so the mechanical gate can enforce the base, the allowed files and the check:
+**Task file.** The coordinator also writes this to the git dir, at `$(git rev-parse --git-path lean-agents/task)`, so the mechanical gate can enforce the base, the allowed files and the check:
 
 ```
 base: 3f9c2e1

@@ -20,7 +20,7 @@ Lean agents is a way to split agentic development so that each kind of work runs
 |---|---|---|
 | `explorer` | Haiku, read-only | Only when you do not know where something is and finding it takes several searches or reads. If you know the file, read the range yourself |
 | `builder` | Sonnet | Every delegated implementation, even delicate ones. The delicacy goes into the contract and the review, not into building with Opus. In Superpowers' subagent-driven development it is the implementer. Parallel builders each get `isolation: "worktree"` |
-| Rescue | Opus | After a BLOCKED report or two failures on the same criterion: an Opus subagent gets the contract, the diff and the error, not the trajectory. Opus builds only here |
+| Rescue | Opus | After a BLOCKED report or two failures on the same criterion: the `builder` agent dispatched with `model: opus` gets the contract, the diff and the error, not the trajectory, and closes through the same gate. Opus builds only here |
 | Top-tier model | — | Only when the person asks for it |
 
 ## Context in layers: load only what is needed
@@ -50,22 +50,27 @@ Two failures on the same criterion: stop and return BLOCKED with the error and t
 
 ## Mechanical gate (opt-in per task)
 
-When dispatching a builder, the coordinator writes `.lean-agents/task` at the repository root (in a worktree, that worktree's root). It holds the contract's base SHA, its allowed files and the project's existing check command; reuse that command, do not invent new checks:
+When dispatching a builder, the coordinator writes the task file into the repository's git dir, never into the working tree (in a worktree, that worktree's own git dir, so parallel worktrees stay separate). It holds the contract's base SHA, its allowed files and the project's existing check command; reuse that command, do not invent new checks:
 
 ```
+mkdir -p "$(git rev-parse --git-path lean-agents)" && cat > "$(git rev-parse --git-path lean-agents/task)" <<'EOF'
 base: 3f9c2e1
 allowed: todo/cli.py tests/test_cli.py
 check: pytest -q && ruff check .
 timeout: 600
+EOF
 ```
 
-`timeout` is optional (seconds, default 600). `allowed` takes space-separated paths or globs (`*` within a segment, `**` across segments).
+`timeout` is optional (seconds, default 600). `allowed` takes space-separated paths or globs (`*` within a segment, `**` across segments). The gate keeps its state (`gate.json`), the check's log and a CSV log in the same folder.
 
-- The first failed close is blocked: the reasons go back to the builder, which fixes them and closes again. The second failure lets the builder stop and writes `status: blocked` in `.lean-agents/gate.json`; the coordinator treats that as BLOCKED and starts a rescue. An internal gate error fails open (the builder may stop, with a note on stderr), so the builder stopping never means approval. The coordinator confirms approval only by reading `.lean-agents/gate.json`: `status: passed` on the SHA the builder reported.
-- The gate checks, in order: scope (changes only inside the allowed files; renames count both source and destination), everything committed, and then the check command, which runs only if the first two pass. The check must exit 0, finish within `timeout` (clamped to 1-840 s; descendants are killed with it) and leave HEAD and the tree untouched.
-- The Codex review command is denied until `gate.json` says `passed` on the current HEAD, so the review only runs on work whose mechanical checks pass. The review target is read from the command's own `--cwd`, `--cwd=` or `-C` option.
-- Provenance: write the task file yourself and add `.lean-agents/` to the repository's `.git/info/exclude` when you do, so a builder's `git add -A` cannot track it. The gate refuses to act on a `.lean-agents/task` tracked by git, so a cloned repository cannot ship its own check command. Anyone with write access to the local filesystem is outside the threat model.
-- Without `.lean-agents/task` the gate does nothing.
+- The first failed close is blocked: the reasons go back to the builder, which fixes them and closes again.
+- The second failure lets the builder stop and writes `status: blocked` in `gate.json`; the coordinator treats that as BLOCKED and dispatches the rescue as the `builder` agent with `model: opus`, so the rescue closes through the same gate and records `passed` itself.
+- An internal gate error fails open: the builder may stop, with a note on stderr.
+- Approval is read from the gate state, never inferred from the builder stopping: the coordinator confirms `status: passed` in `gate.json` on the SHA the builder reported.
+- The gate first records HEAD, then checks against that commit, in order: scope (changes from the base to that commit, plus untracked files, stay inside the allowed files; renames count both source and destination), everything committed, and then the check command, which runs only if the first two pass. The check must exit 0 and finish within `timeout` (clamped to 1-840 s; descendants are killed with it). The gate writes `passed` for that commit only if HEAD, the task file and a clean tree still match it afterwards.
+- The Codex review command is denied unless it names its repository with an explicit absolute `--cwd` (or `-C`), and, for a repository with a task file, until `gate.json` says `passed` on the current HEAD with a clean tree. The target is read with the companion's own argument rules.
+- Provenance: the task file lives in the git dir, which a clone or checkout cannot populate; a folder with the same name in the working tree is ignored. Anyone with write access to the local filesystem is outside the threat model.
+- Without a task file the gate does nothing.
 
 ## Independent review: whoever reviews did not build
 
@@ -73,11 +78,11 @@ Codex replaces Superpowers' per-task and final reviewers and covers both spec co
 
 ```
 node <codex-plugin>/scripts/codex-companion.mjs adversarial-review --wait \
-  --cwd <repo root> --base <BASE> --model <model> \
+  --cwd /absolute/path/to/repo --base <BASE> --model <model> \
   "Contract: <path to brief or plan>. Review compliance (every requirement, nothing out of scope, nothing missing) and quality (defects, tests that really test, security, maintainability)."
 ```
 
-The slash command `/codex:adversarial-review` cannot be invoked by the model, so the coordinator calls the companion script directly. Pre-approve it with a permission rule such as `Bash(node *codex-companion.mjs adversarial-review *)`.
+The slash command `/codex:adversarial-review` cannot be invoked by the model, so the coordinator calls the companion script directly. Write `--cwd` as a literal absolute path (not `$PWD`, `~` or a relative path) so the gate can check the right repository; each continued line ends in a single backslash. Pre-approve it with a permission rule such as `Bash(node *codex-companion.mjs adversarial-review *)`.
 
 | Change | Review |
 |---|---|
@@ -98,4 +103,4 @@ A `needs-attention` verdict is fixed or escalated before closing. The reviewer r
 
 ## What is effective and what is guidance
 
-Effective (enforced by Claude Code): each agent's model, the explorer's read-only tools, the builder's inability to spawn agents. Also enforced, only when `.lean-agents/task` is present: allowed files, the first failed close blocked and the second handed to rescue, and review after the checks pass (the gate fails open on internal errors). Guidance (followed by the model): the same three rules without a task file, waits, when to explore. Measure in real work, not synthetic benchmarks: compare quota usage per completed task before and after.
+Effective (enforced by Claude Code): each agent's model, the explorer's read-only tools, the builder's inability to spawn agents. Also enforced, only when the gate's task file is present: allowed files, the first failed close blocked and the second handed to rescue, and review after the checks pass (the gate fails open on internal errors). Guidance (followed by the model): the same three rules without a task file, waits, when to explore. Measure in real work, not synthetic benchmarks: compare quota usage per completed task before and after.

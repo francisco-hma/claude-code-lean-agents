@@ -37,7 +37,7 @@ Lean Agents es un plugin de Claude Code que abarata el desarrollo con agentes si
 - **Contratos escritos: cada tarea delegada dice qué significa terminada.** Un contrato tiene ocho campos: objetivo, fuera de alcance, invariantes, SHA base, archivos permitidos, criterios de aceptación cada uno con su comando de prueba, qué leer y qué no cargar, y qué devolver. El constructor responde con un informe de cierre (DONE, BLOCKED o NEEDS_CONTEXT, SHA final, la salida de la prueba que lo demuestra, archivos tocados y dudas). Un contrato bien especificado es lo que permite que un modelo más barato haga el trabajo.
 - **Revisión según el riesgo: quien revisa no ha construido.** Codex revisa contra el contrato y el diff, nunca contra la conversación del constructor. Lo rutinario se revisa una vez por lote, lo crítico una vez por tarea con el modelo más fuerte de Codex, y los pasos irreversibles llevan Codex más un revisor Opus. Sin Codex, la revisión pasa al revisor de Superpowers; nunca se salta.
 - **Contexto por capas y cuidado de la caché: cargar solo lo que la tarea necesita.** Normas globales, después el `AGENTS.md` del proyecto, después el contrato, y después referencias leídas por rangos y citadas como `ruta:línea`. El modelo se elige al empezar la sesión y nunca se cambia a mitad, y el contexto nunca se corta por tamaño, solo en fronteras entre tareas independientes, para que la caché de prompts siga funcionando.
-- **Una puerta mecánica: comprobaciones que no dependen del modelo.** Cuando una tarea la activa, un hook no deja cerrar al constructor hasta que sus cambios quedan dentro de los archivos permitidos, todo está confirmado en commit y pasa el comando de comprobación del propio proyecto, y deniega la revisión de Codex hasta entonces. Reutiliza el comando de comprobación que el proyecto ya tiene y no añade herramientas nuevas. El primer cierre fallido se bloquea; el segundo pasa la tarea a rescate.
+- **Una puerta mecánica: comprobaciones que no dependen del modelo.** Cuando una tarea la activa, un hook no deja cerrar al constructor hasta que sus cambios quedan dentro de los archivos permitidos, todo está confirmado en commit y pasa el comando de comprobación del propio proyecto, y deniega la revisión de Codex hasta entonces. Reutiliza el comando de comprobación que el proyecto ya tiene y no añade herramientas nuevas. Las excepciones, sin rodeos: el primer cierre fallido se bloquea; el segundo deja parar al constructor con `blocked` y la tarea pasa a un rescate, lanzado como el constructor con Opus para que cierre por la misma puerta; un error interno deja la puerta abierta; y la aprobación se lee del estado de la puerta, nunca se deduce de que el constructor se detenga.
 
 Lean Agents se apoya en dos proyectos: [Superpowers](https://github.com/obra/superpowers), cuyo desarrollo con subagentes aporta el ciclo plan → tarea → revisión, y el [plugin de Codex para Claude Code](https://github.com/openai/codex-plugin-cc), que aporta la revisión adversarial. Lo que cambia es quién hace cada paso de ese ciclo y cuánto cuesta cada paso.
 
@@ -77,16 +77,16 @@ flowchart LR
     R -->|"needs-attention"| B
     R -->|"aprobado"| C
     G -->|"2.º fallo"| X["Rescate<br/>Opus"]
-    X --> R
+    X -->|"cierra"| G
 ```
 
 1. **Plan.** Una sesión con Opus convierte la idea en un plan, normalmente con las skills de planificación de Superpowers. Las decisiones difíciles se toman aquí, una vez, y quedan escritas.
 2. **Contrato.** Para cada tarea, el coordinador escribe o completa el contrato. En el desarrollo con subagentes de Superpowers el task brief es el contrato; el coordinador añade lo que le falte: invariantes, archivos permitidos, comandos de prueba y qué no cargar.
 3. **Explorar, solo si hace falta.** Si el coordinador no sabe dónde está algo y encontrarlo exige varias búsquedas, manda al `explorer`. Si conoce el archivo, lee él el rango.
 4. **Construir.** El `builder` implementa exactamente el contrato desde el SHA base. Si hay varios constructores en paralelo, cada uno trabaja en su propio worktree de git.
-5. **Informe.** El constructor devuelve un informe de cierre con el comando que ejecutó y la salida que lo demuestra. Una afirmación sin salida no cuenta. Si el proyecto usa la puerta mecánica (ver [Configuración](#configuración)), el primer cierre fallido se bloquea y los motivos vuelven al constructor; el segundo le deja parar con `blocked` en `.lean-agents/gate.json` y la tarea pasa a rescate. Un error interno de la puerta la deja abierta. El coordinador confirma la aprobación en `.lean-agents/gate.json` (`status: passed` sobre el SHA informado), nunca porque el constructor se detenga.
+5. **Informe.** El constructor devuelve un informe de cierre con el comando que ejecutó y la salida que lo demuestra. Una afirmación sin salida no cuenta. Si el proyecto usa la puerta mecánica (ver [Configuración](#configuración)), el primer cierre fallido se bloquea y los motivos vuelven al constructor; el segundo le deja parar con `blocked` en el estado de la puerta y la tarea pasa a rescate. Un error interno de la puerta la deja abierta. El coordinador confirma la aprobación en el estado de la puerta (`gate.json` en el directorio de git, `status: passed` sobre el SHA informado), nunca porque el constructor se detenga.
 6. **Revisión.** Codex revisa el diff contra el contrato: cumplimiento (cada criterio cumplido, nada fuera de alcance, nada que falte) y calidad (defectos, pruebas que de verdad prueban, seguridad y mantenibilidad). Un veredicto `needs-attention` se corrige o se escala antes de cerrar la tarea.
-7. **Rescate.** Si el constructor devuelve BLOCKED o falla dos veces el mismo criterio, un subagente Opus recibe el contrato, el diff y el error, pero no la trayectoria fallida.
+7. **Rescate.** Si el constructor devuelve BLOCKED o falla dos veces el mismo criterio, se lanza otra vez el agente `builder` con `model: opus`; recibe el contrato, el diff y el error, pero no la trayectoria fallida, y cierra por la misma puerta.
 
 ### Dos modos de coordinación con la misma infraestructura
 
@@ -103,7 +103,7 @@ El modelo se elige al empezar la sesión. Cambiar de modelo a mitad de conversac
 |---|---|---|---|
 | `explorer` | Haiku | Solo cuando encontrar algo exige varias búsquedas o lecturas | Su modelo y su lista de herramientas de solo lectura |
 | `builder` | Sonnet | Toda implementación delegada, incluidas las delicadas | Su modelo, que no puede lanzar agentes y la puerta cuando hay archivo de tarea |
-| Rescate | Opus | Tras un BLOCKED o dos fallos en un criterio | Pauta de la skill |
+| Rescate | Opus | Tras un BLOCKED o dos fallos en un criterio | Pauta de la skill y la puerta, porque se lanza como el constructor |
 | Revisor | Codex | Cada cambio, con la profundidad que pida su riesgo | Pauta de la skill, una regla de permiso para el comando de revisión y la puerta, que deniega la revisión hasta que pasen las comprobaciones |
 | Modelo de gama alta | — | Solo si la persona lo pide | Pauta de la skill |
 
@@ -184,7 +184,7 @@ Todo es Markdown y ajustes de Claude Code; no hay un archivo de configuración p
 | Modelo y esfuerzo del constructor | Cabecera de `agents/builder.md`: `model`, `effort` | Sonnet, medio |
 | Modelo, esfuerzo y herramientas del explorador | Cabecera de `agents/explorer.md` | Haiku, medio, herramientas de solo lectura |
 | Fallos antes del rescate | Skill y normas compartidas | 2 en el mismo criterio |
-| Puerta mecánica | `.lean-agents/task` en la raíz del repositorio, escrito por el coordinador: `base`, `allowed`, `check` y `timeout` opcional en segundos | Apagada hasta que existe el archivo; timeout 600 |
+| Puerta mecánica | El archivo de tarea `$(git rev-parse --git-path lean-agents/task)`, en el directorio de git, nunca en el árbol de trabajo, escrito por el coordinador: `base`, `allowed`, `check` y `timeout` opcional en segundos | Apagada hasta que existe el archivo; timeout 600 |
 | Presupuesto del explorador | `agents/explorer.md` | Para pasados ~100.000 tokens de contexto; traspaso de menos de ~2.000 tokens |
 | Modelo de Codex por nivel | El `--model` que se pasa al comando de revisión | Estándar para lo rutinario, el más fuerte para lo crítico y lo irreversible |
 | Permiso del comando de revisión | `~/.claude/settings.json` | Sin poner hasta que lo añadas |
