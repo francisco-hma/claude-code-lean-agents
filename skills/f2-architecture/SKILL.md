@@ -1,0 +1,82 @@
+---
+name: f2-architecture
+description: Use when coordinating multi-step development with subagents in Claude Code — choosing which model coordinates, builds, explores or reviews, writing a task contract, dispatching builders, or deciding how much independent review (Codex or Claude) a change needs. Also use when setting up AGENTS.md shared between Claude Code and Codex.
+---
+
+# F2: lightweight contracts, one model per role
+
+F2 is a way to split agentic development so that each kind of work runs on the cheapest model that does it well, and every change is reviewed by someone who did not build it. It reuses what Claude Code and Superpowers already provide; it adds rules, not infrastructure.
+
+## Two coordination modes, same infrastructure
+
+- **Opus coordinates** architecture, plans, contracts and hard decisions.
+- **Sonnet coordinates** the execution of plans that are already approved.
+  - Pick the model when the session starts, never midway: switching models mid-conversation throws away the prompt cache.
+  - For an architecture decision, an ambiguous contract or a rescue, Sonnet consults Opus through a subagent (`model: "opus"`) with a bounded brief: the question, the options, paths and excerpts. Never the conversation history.
+
+## Roles
+
+| Role | Model | When |
+|---|---|---|
+| `explorer` | Haiku, read-only | Only when you do not know where something is and finding it takes several searches or reads. If you know the file, read the range yourself |
+| `builder` | Sonnet | Every delegated implementation, even delicate ones. The delicacy goes into the contract and the review, not into building with Opus. In Superpowers' subagent-driven development it is the implementer. Parallel builders each get `isolation: "worktree"` |
+| Rescue | Opus | After a BLOCKED report or two failures on the same criterion: an Opus subagent gets the contract, the diff and the error, not the trajectory. Opus builds only here |
+| Top-tier model | — | Only when the person asks for it |
+
+## Context in layers: load only what is needed
+
+1. **Global:** the shared rules (`~/.codex/AGENTS.md`, imported from `~/.claude/CLAUDE.md`). Template in `references/agents-md-template.md`.
+2. **Project:** the repository's `AGENTS.md` (with `CLAUDE.md` containing just `@AGENTS.md`), including an index of `docs/` that says what to read and when.
+3. **Task:** the contract or brief.
+4. **References, on demand:** search before reading, read by ranges, cite `path:line`. Never resend whole plans, research or histories; cite them by path and section.
+
+Capabilities follow the same rule: rarely used skills are set to name-only (`skillOverrides`), plugins are enabled per project, MCP tools stay deferred.
+
+## The contract of every delegated task
+
+Goal · Out of scope · Invariants (what must not change) · Base SHA · Allowed files · Acceptance criteria, each with its test command · Inputs (what to read) and Do not load (what not to read) · What to return.
+
+In Superpowers' subagent-driven development the task brief is the contract; the dispatcher fills in what it lacks.
+
+## Closing report
+
+- **Status:** DONE, BLOCKED or NEEDS_CONTEXT.
+- **Final SHA.**
+- **Proof:** the command run and the output that shows it. Never claim something works without it.
+- **Files touched.**
+- **Doubts.**
+
+Two failures on the same criterion: stop and return BLOCKED with the error and the diff.
+
+## Independent review: whoever reviews did not build
+
+Codex replaces Superpowers' per-task and final reviewers and covers both spec compliance and code quality. Run its adversarial review against the contract and the diff, with the repository root as working directory so it reads the project's `AGENTS.md`:
+
+```
+node <codex-plugin>/scripts/codex-companion.mjs adversarial-review --wait \
+  --cwd <repo root> --base <BASE> --model <model> \
+  "Contract: <path to brief or plan>. Review compliance (every requirement, nothing out of scope, nothing missing) and quality (defects, tests that really test, security, maintainability)."
+```
+
+The slash command `/codex:adversarial-review` cannot be invoked by the model, so the coordinator calls the companion script directly. Pre-approve it with a permission rule such as `Bash(node *codex-companion.mjs adversarial-review *)`.
+
+| Change | Review |
+|---|---|
+| **Routine** | One review per batch of tasks, with Codex's standard model and `--base` at the batch's BASE |
+| **Critical** (security, data, money, production, migrations, architecture, gates) | One review per task with Codex's strongest model. The final branch review also uses it |
+| **Irreversible** (freezing models or protocols, runs that open a sealed test set) | Codex's strongest model **and** an Opus reviewer. The only case with double review |
+| Codex built it | Claude reviews (Opus if critical) |
+| Codex unavailable or out of quota | Superpowers' reviewer. Never skip review |
+
+A `needs-attention` verdict is fixed or escalated before closing. The reviewer reports only material findings, with `file:line` and a concrete recommendation, and never edits.
+
+## Cache and context
+
+- Do not switch models inside a conversation.
+- Do not cut context by size. Start a new session or subagent only at an independent task boundary; subagent-driven development already does this per task.
+- To wait, use `--wait` or a monitor; no subagent sits idle for more than ~4 minutes.
+- Filter long outputs at the source (tail, grep, a token-filtering proxy) and save the full log to a file.
+
+## What is effective and what is guidance
+
+Effective (enforced by Claude Code): each agent's model, the explorer's read-only tools, the builder's inability to spawn agents. Guidance (followed by the model): allowed files, the two-failure stop, waits, when to explore. Measure in real work, not synthetic benchmarks: compare quota usage per completed task before and after.

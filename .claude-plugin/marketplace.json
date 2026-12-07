@@ -1,0 +1,7 @@
+{
+  "name": "claude-code-f2",
+  "owner": { "name": "francisco-hma" },
+  "plugins": [
+    { "name": "f2", "source": "./", "description": "F2 architecture: one model per role, contracts and independent Codex review." }
+  ]
+}
