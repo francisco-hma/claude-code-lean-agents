@@ -14,21 +14,21 @@
 
 <table>
 <tr>
-<td align="center" width="33%"><h3>−50%</h3>cost per line of code<br><sub>tests included · one project, n = 1 · <a href="#results">results</a></sub></td>
-<td align="center" width="33%"><h3>−29%</h3>excluding tests<br><sub>the conservative figure · <a href="#results">results</a></sub></td>
-<td align="center" width="33%"><h3>64% → 37%</h3>Opus share of spend<br><sub>before → after · <a href="#results">chart</a></sub></td>
+<td align="center" width="33%"><h3>−51%</h3>cost per line of code<br><sub>tests included · one project, n = 1 · <a href="#results">results</a></sub></td>
+<td align="center" width="33%"><h3>−30%</h3>excluding tests<br><sub>the conservative figure · <a href="#results">results</a></sub></td>
+<td align="center" width="33%"><h3>63% → 37%</h3>Opus share of spend<br><sub>before → after · <a href="#results">chart</a></sub></td>
 </tr>
 </table>
 
 <p align="center">
-  <b>Up to 50% less spend per line of code</b>, about 30% excluding tests, in a first before/after
+  <b>About 50% less spend per line of code</b>, about 30% excluding tests, in a first before/after
   comparison on a real project (<a href="#results">results</a>, n = 1).
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/model-mix.en.dark.svg">
-    <img src="assets/model-mix.en.light.svg" width="760" alt="Share of spend by model. Before, phases 1–7: Opus 64%, Sonnet 25%, top-tier model 11%. After, phase 8: Opus 37%, Sonnet 63%. Haiku under 1% in both.">
+    <img src="assets/model-mix.en.light.svg" width="760" alt="Share of spend by model. Before, phases 1–7: Opus 63%, Sonnet 24%, top-tier model 13%. After, phase 8: Opus 37%, Sonnet 63%. Haiku under 1% in both.">
   </picture>
 </p>
 
@@ -50,16 +50,17 @@ One before/after comparison on a real research project: phases 1–7 were built 
 
 | Measure | Change |
 |---|---:|
-| **Cost per line of Python, tests included** | **−50%** |
-| **Cost per line of Python, tests excluded** | **−29%** |
+| **Cost per line of Python, tests included** | **−51%** |
+| **Cost per line of Python, tests excluded** | **−30%** |
 | Phase 8's tokens, actual model mix vs the same tokens all on Opus (assuming Opus would use the same tokens) | −38% |
 
 - **n = 1.** A single comparison between different phases of one project, not a controlled benchmark.
 - **The headline figure includes tests**, which are 48% of phase 8's lines against 26% before and cheaper to write; excluding them, the saving is about 30%.
+- **Phase 8 snapshot:** measured on 7 December 2026 at 18:43 UTC, while phase 8 was still running. The session continued afterwards, mostly with Sonnet builders, so a later cut shows a larger Sonnet share; the figures here stay at that snapshot. Prices used are in [`benchmarks/`](benchmarks/).
 - **Cost on a subscription** measures quota use, not money: it is the price the same tokens would have at API list prices.
 - **Not included:** Codex reviews (they run on Codex's quota), and planning or tooling conversations outside the sessions that built the project.
 
-Where the saving comes from is in the chart above. Before, about two thirds of the spend went to Opus and a tenth to a top-tier model; after, Sonnet carries most of the work and Opus is kept for contracts, decisions and rescues. Exploration on Haiku was a negligible share in both.
+Where the saving comes from is in the chart above. Before, about two thirds of the spend went to Opus and an eighth to a top-tier model; after, Sonnet carries most of the work and Opus is kept for contracts, decisions and rescues. Exploration on Haiku was a negligible share in both.
 
 Data, method and known limits are in [`benchmarks/`](benchmarks/). The next measurement will be cost per finished task, with the template in [`benchmarks/task-log-template.csv`](benchmarks/task-log-template.csv).
 

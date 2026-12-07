@@ -14,21 +14,21 @@
 
 <table>
 <tr>
-<td align="center" width="33%"><h3>−50 %</h3>de coste por línea de código<br><sub>con tests · un proyecto, n = 1 · <a href="#resultados">resultados</a></sub></td>
-<td align="center" width="33%"><h3>−29 %</h3>sin contar los tests<br><sub>la cifra conservadora · <a href="#resultados">resultados</a></sub></td>
-<td align="center" width="33%"><h3>64 % → 37 %</h3>peso de Opus en el gasto<br><sub>antes → después · <a href="#resultados">gráfico</a></sub></td>
+<td align="center" width="33%"><h3>−51 %</h3>de coste por línea de código<br><sub>con tests · un proyecto, n = 1 · <a href="#resultados">resultados</a></sub></td>
+<td align="center" width="33%"><h3>−30 %</h3>sin contar los tests<br><sub>la cifra conservadora · <a href="#resultados">resultados</a></sub></td>
+<td align="center" width="33%"><h3>63 % → 37 %</h3>peso de Opus en el gasto<br><sub>antes → después · <a href="#resultados">gráfico</a></sub></td>
 </tr>
 </table>
 
 <p align="center">
-  <b>Hasta un 50 % menos de gasto por línea de código</b>, alrededor de un 30 % sin contar los tests,
+  <b>Cerca de un 50 % menos de gasto por línea de código</b>, alrededor de un 30 % sin contar los tests,
   en una primera comparación antes/después sobre un proyecto real (<a href="#resultados">resultados</a>, n = 1).
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/model-mix.es.dark.svg">
-    <img src="assets/model-mix.es.light.svg" width="760" alt="Reparto del gasto por modelo. Antes, fases 1–7: Opus 64 %, Sonnet 25 %, modelo de gama alta 11 %. Después, fase 8: Opus 37 %, Sonnet 63 %. Haiku por debajo del 1 % en las dos.">
+    <img src="assets/model-mix.es.light.svg" width="760" alt="Reparto del gasto por modelo. Antes, fases 1–7: Opus 63 %, Sonnet 24 %, modelo de gama alta 13 %. Después, fase 8: Opus 37 %, Sonnet 63 %. Haiku por debajo del 1 % en las dos.">
   </picture>
 </p>
 
@@ -50,16 +50,17 @@ Una comparación antes/después sobre un proyecto de investigación real: las fa
 
 | Medida | Cambio |
 |---|---:|
-| **Coste por línea de Python, con tests** | **−50 %** |
-| **Coste por línea de Python, sin tests** | **−29 %** |
+| **Coste por línea de Python, con tests** | **−51 %** |
+| **Coste por línea de Python, sin tests** | **−30 %** |
 | Tokens de la fase 8: reparto real de modelos frente a los mismos tokens todos en Opus (suponiendo que Opus usaría los mismos tokens) | −38 % |
 
 - **n = 1.** Una sola comparación entre fases distintas de un proyecto, no un benchmark controlado.
 - **La cifra del titular incluye los tests**, que son el 48 % de las líneas de la fase 8 frente al 26 % de antes y más baratos de escribir; sin ellos, el ahorro es de alrededor de un 30 %.
+- **Corte de la fase 8:** medida el 7 de diciembre de 2026 a las 18:43 UTC, con la fase 8 todavía en marcha. La sesión siguió después, sobre todo con constructores Sonnet, así que un corte posterior da más peso a Sonnet; las cifras de aquí se quedan en ese corte. Los precios usados están en [`benchmarks/`](benchmarks/).
 - **Con suscripción, el coste** mide uso de cuota, no dinero: es lo que costarían esos tokens a precio de lista de la API.
 - **No se incluyen:** las revisiones de Codex (van con la cuota de Codex) ni las conversaciones de planificación o herramientas fuera de las sesiones que construyeron el proyecto.
 
-De dónde sale el ahorro se ve en el gráfico de arriba. Antes, unos dos tercios del gasto iban a Opus y una décima parte a un modelo de gama alta; después, Sonnet lleva la mayor parte del trabajo y Opus queda para contratos, decisiones y rescates. Explorar con Haiku fue una parte insignificante en los dos casos.
+De dónde sale el ahorro se ve en el gráfico de arriba. Antes, unos dos tercios del gasto iban a Opus y una octava parte a un modelo de gama alta; después, Sonnet lleva la mayor parte del trabajo y Opus queda para contratos, decisiones y rescates. Explorar con Haiku fue una parte insignificante en los dos casos.
 
 Los datos, el método y los límites conocidos están en [`benchmarks/`](benchmarks/) (en inglés). La próxima medición será el coste por tarea terminada, con la plantilla [`benchmarks/task-log-template.csv`](benchmarks/task-log-template.csv).
 

@@ -1,4 +1,4 @@
 measure,change_pct,notes
-cost_per_line_python_non_test,-29,"headline figure; phase 8 vs phases 1-7 of the same project"
-cost_per_line_python_all,-50,"favours phase 8: tests are 48% of its lines vs 26% before, and tests are cheaper to write"
+cost_per_line_python_non_test,-30,"headline figure; phase 8 vs phases 1-7 of the same project"
+cost_per_line_python_all,-51,"favours phase 8: tests are 48% of its lines vs 26% before, and tests are cheaper to write"
 phase_8_tokens_actual_mix_vs_all_opus,-38,"same phase-8 tokens re-priced as if the Sonnet work had run on Opus"
