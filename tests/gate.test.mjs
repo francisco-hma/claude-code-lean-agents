@@ -22,7 +22,9 @@ function mkRepo() {
   return { dir, base: sh(dir, 'git rev-parse HEAD') };
 }
 
-function task(dir, fields) {
+// The coordinator excludes .lean-agents/ when it writes the task file (see SKILL.md); pass exclude=false to leave that to the gate.
+function task(dir, fields, exclude = true) {
+  if (exclude) fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), '.lean-agents/\n');
   fs.mkdirSync(path.join(dir, '.lean-agents'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.lean-agents', 'task'), Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join('\n') + '\n');
 }
@@ -55,8 +57,10 @@ test('malformed task file blocks', () => {
 
 test('pass: exit 0, no output, status passed, csv written, exclude updated', () => {
   const { dir, base } = mkRepo();
-  task(dir, { base, allowed: 'src/**', check: 'true' });
-  commitFile(dir, 'src/x/y.js');
+  task(dir, { base, allowed: 'src/**', check: 'true' }, false);
+  fs.mkdirSync(path.join(dir, 'src', 'x'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'x', 'y.js'), 'x\n');
+  sh(dir, 'git add src && git commit -qm y');
   const r = stop(dir);
   assert.equal(r.code, 0);
   assert.equal(r.out, null);
@@ -185,4 +189,122 @@ test('fails open on garbage input', () => {
   const r = spawnSync('node', [GATE, 'stop'], { input: 'not json', encoding: 'utf8' });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, '');
+});
+
+test('tracked task file: refuses to act and does not run the check', () => {
+  const { dir, base } = mkRepo();
+  const marker = path.join(dir, 'ran');
+  task(dir, { base, allowed: '**', check: `touch ${marker}` });
+  sh(dir, 'git add -f .lean-agents/task && git commit -qm shipped-task');
+  const r = stop(dir);
+  assert.equal(r.out.decision, 'block');
+  assert.match(r.out.reason, /tracked by git/);
+  assert.equal(fs.existsSync(marker), false);
+  assert.equal(run('review', reviewCmd(dir)).out.hookSpecificOutput.permissionDecision, 'deny');
+});
+
+test('rename of an out-of-scope file into an allowed path fails', () => {
+  const { dir, base } = mkRepo();
+  fs.writeFileSync(path.join(dir, 'secret.txt'), 'protected\n');
+  sh(dir, 'git add -A && git commit -qm secret');
+  const b2 = sh(dir, 'git rev-parse HEAD');
+  task(dir, { base: b2, allowed: 'src/**' });
+  fs.mkdirSync(path.join(dir, 'src'));
+  sh(dir, 'git mv secret.txt src/secret.txt && git commit -qm move');
+  const r = stop(dir);
+  assert.equal(r.out.decision, 'block');
+  assert.match(r.out.reason, /^secret\.txt$/m);
+  assert.doesNotMatch(r.out.reason, /^src\/secret\.txt$/m);
+  void base;
+});
+
+test('scope and tree failures are reported without running the check', () => {
+  const { dir, base } = mkRepo();
+  const marker = path.join(dir, 'ran');
+  task(dir, { base, allowed: 'a.txt', check: `touch ${marker}` });
+  fs.writeFileSync(path.join(dir, 'stray.txt'), 's');
+  const r = stop(dir);
+  assert.match(r.out.reason, /stray\.txt/);
+  assert.equal(fs.existsSync(marker), false);
+});
+
+test('a check that leaves a modified file fails', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: 'a.txt', check: 'echo changed >> a.txt' });
+  const r = stop(dir);
+  assert.equal(r.out.decision, 'block');
+  assert.match(r.out.reason, /check changed the tree or HEAD moved/);
+  assert.equal(gate(dir).status, 'failed');
+});
+
+test('a check that commits (HEAD moves) fails', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: 'a.txt', check: 'git commit -q --allow-empty -m sneaky' });
+  const r = stop(dir);
+  assert.equal(r.out.decision, 'block');
+  assert.match(r.out.reason, /check changed the tree or HEAD moved/);
+  assert.notEqual(gate(dir).status, 'passed');
+});
+
+test('timeout is clamped to 840 s with a stderr note', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: 'a.txt', check: 'true', timeout: 99999 });
+  const r = stop(dir);
+  assert.equal(r.out, null);
+  assert.match(r.err, /clamped to 840s/);
+  assert.equal(gate(dir).status, 'passed');
+});
+
+test('timeout kills descendants of the check', async () => {
+  const { dir, base } = mkRepo();
+  const pidFile = path.join(dir, 'child.pid');
+  task(dir, { base, allowed: 'a.txt', check: `sleep 30 & echo $! > ${pidFile}; wait`, timeout: 1 });
+  const r = stop(dir);
+  assert.match(r.out.reason, /timeout after 1s/);
+  const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+  assert.ok(pid > 0);
+  await new Promise((res) => setTimeout(res, 300));
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
+
+test('output: one huge line and a long scope list stay under 8 KB and the JSON parses through a pipe', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: 'a.txt', check: "head -c 400000 /dev/zero | tr '\\0' x; exit 1" });
+  const r = spawnSync('node', [GATE, 'stop'], { input: JSON.stringify({ cwd: dir }), encoding: 'utf8' });
+  const o = JSON.parse(r.stdout);
+  assert.equal(o.decision, 'block');
+  assert.ok(Buffer.byteLength(o.reason) <= 8300, String(Buffer.byteLength(o.reason)));
+  assert.match(o.reason, /truncated|last-check\.log/);
+  const d2 = mkRepo();
+  task(d2.dir, { base: d2.base, allowed: 'a.txt' });
+  for (let i = 0; i < 300; i++) fs.writeFileSync(path.join(d2.dir, `f${i}-${'y'.repeat(100)}.txt`), 'z');
+  const r2 = spawnSync('node', [GATE, 'stop'], { input: JSON.stringify({ cwd: d2.dir }), encoding: 'utf8' });
+  const o2 = JSON.parse(r2.stdout);
+  assert.ok(Buffer.byteLength(o2.reason) <= 8300);
+  assert.match(o2.reason, /and \d+ more/);
+});
+
+test('review: target parsing with two repos in different states', () => {
+  const a = mkRepo(); // task, not passed -> deny
+  task(a.dir, { base: a.base, allowed: 'a.txt' });
+  const b = mkRepo(); // task, passed -> allow
+  task(b.dir, { base: b.base, allowed: 'a.txt', check: 'true' });
+  assert.equal(stop(b.dir).out, null);
+  const verdict = (cwd, command) => {
+    const o = run('review', { cwd, tool_input: { command: `node /x/codex-companion.mjs adversarial-review ${command}` } }).out;
+    return o ? o.hookSpecificOutput.permissionDecision : 'allow';
+  };
+  assert.equal(verdict(a.dir, `--cwd ${b.dir}`), 'allow');
+  assert.equal(verdict(a.dir, `--cwd=${b.dir}`), 'allow');
+  assert.equal(verdict(a.dir, `-C ${b.dir}`), 'allow');
+  assert.equal(verdict(a.dir, `--wait --cwd "${b.dir}" --base x`), 'allow');
+  assert.equal(verdict(b.dir, `--cwd ${a.dir}`), 'deny');
+  assert.equal(verdict(b.dir, `-C ${a.dir}`), 'deny');
+  // relative path resolves against the hook cwd, not the hook process cwd
+  assert.equal(verdict(path.dirname(b.dir), `--cwd ./${path.basename(b.dir)}`), 'allow');
+  assert.equal(verdict(path.dirname(a.dir), `--cwd=${path.basename(a.dir)}`), 'deny');
+  // a --cwd inside the focus text (after the first positional) is ignored
+  assert.equal(verdict(b.dir, `--wait "Contract: x" --cwd ${a.dir}`), 'allow');
+  assert.equal(verdict(b.dir, `--wait "see --cwd ${a.dir} for details"`), 'allow');
+  assert.equal(verdict(a.dir, `--wait "see --cwd ${b.dir}"`), 'deny');
 });

@@ -61,9 +61,10 @@ timeout: 600
 
 `timeout` is optional (seconds, default 600). `allowed` takes space-separated paths or globs (`*` within a segment, `**` across segments).
 
-- The builder cannot close until the gate passes: changes only inside the allowed files, everything committed, and the check exits 0. A failure sends the reasons back to the builder.
-- After two failures the gate stops blocking and writes `status: blocked` in `.lean-agents/gate.json`. The coordinator treats that as BLOCKED and starts a rescue.
-- The Codex review command is denied until `gate.json` says `passed` on the current HEAD, so the review only runs on work whose mechanical checks pass.
+- The first failed close is blocked: the reasons go back to the builder, which fixes them and closes again. The second failure lets the builder stop and writes `status: blocked` in `.lean-agents/gate.json`; the coordinator treats that as BLOCKED and starts a rescue. An internal gate error fails open (the builder may stop, with a note on stderr), so the builder stopping never means approval. The coordinator confirms approval only by reading `.lean-agents/gate.json`: `status: passed` on the SHA the builder reported.
+- The gate checks, in order: scope (changes only inside the allowed files; renames count both source and destination), everything committed, and then the check command, which runs only if the first two pass. The check must exit 0, finish within `timeout` (clamped to 1-840 s; descendants are killed with it) and leave HEAD and the tree untouched.
+- The Codex review command is denied until `gate.json` says `passed` on the current HEAD, so the review only runs on work whose mechanical checks pass. The review target is read from the command's own `--cwd`, `--cwd=` or `-C` option.
+- Provenance: write the task file yourself and add `.lean-agents/` to the repository's `.git/info/exclude` when you do, so a builder's `git add -A` cannot track it. The gate refuses to act on a `.lean-agents/task` tracked by git, so a cloned repository cannot ship its own check command. Anyone with write access to the local filesystem is outside the threat model.
 - Without `.lean-agents/task` the gate does nothing.
 
 ## Independent review: whoever reviews did not build
@@ -97,4 +98,4 @@ A `needs-attention` verdict is fixed or escalated before closing. The reviewer r
 
 ## What is effective and what is guidance
 
-Effective (enforced by Claude Code): each agent's model, the explorer's read-only tools, the builder's inability to spawn agents. Also enforced, only when `.lean-agents/task` is present: allowed files, the two-failure stop and review after the checks pass. Guidance (followed by the model): the same three rules without a task file, waits, when to explore. Measure in real work, not synthetic benchmarks: compare quota usage per completed task before and after.
+Effective (enforced by Claude Code): each agent's model, the explorer's read-only tools, the builder's inability to spawn agents. Also enforced, only when `.lean-agents/task` is present: allowed files, the first failed close blocked and the second handed to rescue, and review after the checks pass (the gate fails open on internal errors). Guidance (followed by the model): the same three rules without a task file, waits, when to explore. Measure in real work, not synthetic benchmarks: compare quota usage per completed task before and after.

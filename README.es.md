@@ -31,12 +31,13 @@
   </picture>
 </p>
 
-Lean Agents es un plugin de Claude Code que abarata el desarrollo con agentes sin hacerlo más descuidado. No añade un router, un proxy ni un servidor. Añade reglas, dos agentes y un archivo de normas compartido, para que cada tipo de trabajo vaya al modelo más barato que lo hace bien y cada cambio lo revise alguien que no lo ha escrito. Tiene cuatro mecanismos:
+Lean Agents es un plugin de Claude Code que abarata el desarrollo con agentes sin hacerlo más descuidado. No añade un router, un proxy ni un servidor. Añade reglas, dos agentes y un archivo de normas compartido, para que cada tipo de trabajo vaya al modelo más barato que lo hace bien y cada cambio lo revise alguien que no lo ha escrito. Tiene cinco mecanismos:
 
 - **Un modelo por papel: pagar el modelo más fuerte solo donde los errores son caros.** Opus escribe planes y contratos y toma las decisiones difíciles. Sonnet construye, y puede coordinar planes ya aprobados. Haiku busca. Codex revisa, con su propia cuota. Opus solo construye como *rescate*, cuando un constructor devuelve BLOCKED o falla dos veces el mismo criterio.
 - **Contratos escritos: cada tarea delegada dice qué significa terminada.** Un contrato tiene ocho campos: objetivo, fuera de alcance, invariantes, SHA base, archivos permitidos, criterios de aceptación cada uno con su comando de prueba, qué leer y qué no cargar, y qué devolver. El constructor responde con un informe de cierre (DONE, BLOCKED o NEEDS_CONTEXT, SHA final, la salida de la prueba que lo demuestra, archivos tocados y dudas). Un contrato bien especificado es lo que permite que un modelo más barato haga el trabajo.
 - **Revisión según el riesgo: quien revisa no ha construido.** Codex revisa contra el contrato y el diff, nunca contra la conversación del constructor. Lo rutinario se revisa una vez por lote, lo crítico una vez por tarea con el modelo más fuerte de Codex, y los pasos irreversibles llevan Codex más un revisor Opus. Sin Codex, la revisión pasa al revisor de Superpowers; nunca se salta.
 - **Contexto por capas y cuidado de la caché: cargar solo lo que la tarea necesita.** Normas globales, después el `AGENTS.md` del proyecto, después el contrato, y después referencias leídas por rangos y citadas como `ruta:línea`. El modelo se elige al empezar la sesión y nunca se cambia a mitad, y el contexto nunca se corta por tamaño, solo en fronteras entre tareas independientes, para que la caché de prompts siga funcionando.
+- **Una puerta mecánica: comprobaciones que no dependen del modelo.** Cuando una tarea la activa, un hook no deja cerrar al constructor hasta que sus cambios quedan dentro de los archivos permitidos, todo está confirmado en commit y pasa el comando de comprobación del propio proyecto, y deniega la revisión de Codex hasta entonces. Reutiliza el comando de comprobación que el proyecto ya tiene y no añade herramientas nuevas. El primer cierre fallido se bloquea; el segundo pasa la tarea a rescate.
 
 Lean Agents se apoya en dos proyectos: [Superpowers](https://github.com/obra/superpowers), cuyo desarrollo con subagentes aporta el ciclo plan → tarea → revisión, y el [plugin de Codex para Claude Code](https://github.com/openai/codex-plugin-cc), que aporta la revisión adversarial. Lo que cambia es quién hace cada paso de ese ciclo y cuánto cuesta cada paso.
 
@@ -70,10 +71,12 @@ flowchart LR
     C["Coordinador<br/>Opus o Sonnet"] -->|"¿dónde está?"| E["explorer<br/>Haiku, solo lectura"]
     E -->|"traspaso con ruta:línea"| C
     C -->|"contrato"| B["builder<br/>Sonnet"]
-    B -->|"DONE + prueba"| R["Revisión Codex<br/>contrato + diff"]
+    B -->|"cierra"| G["Puerta mecánica<br/>tests · alcance · commit"]
+    G -->|"falla: cola del error"| B
+    G -->|"pasa"| R["Revisión Codex<br/>contrato + diff"]
     R -->|"needs-attention"| B
     R -->|"aprobado"| C
-    B -->|"BLOCKED o 2 fallos"| X["Rescate<br/>Opus"]
+    G -->|"2.º fallo"| X["Rescate<br/>Opus"]
     X --> R
 ```
 
@@ -81,7 +84,7 @@ flowchart LR
 2. **Contrato.** Para cada tarea, el coordinador escribe o completa el contrato. En el desarrollo con subagentes de Superpowers el task brief es el contrato; el coordinador añade lo que le falte: invariantes, archivos permitidos, comandos de prueba y qué no cargar.
 3. **Explorar, solo si hace falta.** Si el coordinador no sabe dónde está algo y encontrarlo exige varias búsquedas, manda al `explorer`. Si conoce el archivo, lee él el rango.
 4. **Construir.** El `builder` implementa exactamente el contrato desde el SHA base. Si hay varios constructores en paralelo, cada uno trabaja en su propio worktree de git.
-5. **Informe.** El constructor devuelve un informe de cierre con el comando que ejecutó y la salida que lo demuestra. Una afirmación sin salida no cuenta. Si el proyecto usa la puerta mecánica (ver [Configuración](#configuración)), el constructor no puede cerrar hasta que pasen su alcance de archivos permitidos, el estado de commit y el comando de comprobación.
+5. **Informe.** El constructor devuelve un informe de cierre con el comando que ejecutó y la salida que lo demuestra. Una afirmación sin salida no cuenta. Si el proyecto usa la puerta mecánica (ver [Configuración](#configuración)), el primer cierre fallido se bloquea y los motivos vuelven al constructor; el segundo le deja parar con `blocked` en `.lean-agents/gate.json` y la tarea pasa a rescate. Un error interno de la puerta la deja abierta. El coordinador confirma la aprobación en `.lean-agents/gate.json` (`status: passed` sobre el SHA informado), nunca porque el constructor se detenga.
 6. **Revisión.** Codex revisa el diff contra el contrato: cumplimiento (cada criterio cumplido, nada fuera de alcance, nada que falte) y calidad (defectos, pruebas que de verdad prueban, seguridad y mantenibilidad). Un veredicto `needs-attention` se corrige o se escala antes de cerrar la tarea.
 7. **Rescate.** Si el constructor devuelve BLOCKED o falla dos veces el mismo criterio, un subagente Opus recibe el contrato, el diff y el error, pero no la trayectoria fallida.
 
@@ -205,7 +208,7 @@ Algunas reglas las garantiza Claude Code; otras son instrucciones que el modelo 
 | La lista de herramientas de solo lectura del explorador | La profundidad de revisión según el riesgo |
 | Que el constructor no pueda lanzar agentes | Los límites de espera y el filtrado de salidas |
 | Que el comando de revisión se ejecute sin preguntar solo si lo permites | Las mismas reglas de alcance y de dos fallos cuando no hay archivo de tarea |
-| Con archivo de tarea: archivos permitidos, estado de commit y la comprobación antes de que un constructor cierre, la parada tras dos fallos y la revisión de Codex solo cuando pasan las comprobaciones | |
+| Con archivo de tarea: archivos permitidos, estado de commit y la comprobación antes de que un constructor cierre (primer fallo bloqueado, segundo a rescate; los errores internos la dejan abierta), y la revisión de Codex solo cuando pasan las comprobaciones | |
 
 ## Repositorio
 
@@ -273,7 +276,7 @@ Solo a través del archivo de normas compartido que añadas y de los dos agentes
 - La única medición hasta ahora es una comparación antes/después en un solo proyecto (n = 1), con las líneas de código como medida aproximada del trabajo. Ver [`benchmarks/`](benchmarks/README.md#known-limits).
 - La mayoría de las reglas son pautas, no imposiciones: un coordinador todavía puede lanzar un constructor con Opus o saltarse el explorador. Mira la tabla de [qué se impone y qué es pauta](#qué-se-impone-y-qué-es-pauta).
 - Las revisiones de Codex gastan cuota de Codex; usar a menudo su modelo más fuerte en muchas tareas críticas puede agotar un plan ChatGPT Plus.
-- La puerta es opcional por tarea y vale lo que valga el comando de comprobación del proyecto: si la comprobación es débil, pasarla demuestra poco.
+- La puerta es opcional por tarea y vale lo que valga el comando de comprobación del proyecto: si la comprobación es débil, pasarla demuestra poco. Rechaza un archivo de tarea que git tenga bajo seguimiento, pero quien tenga acceso de escritura al sistema de archivos local queda fuera de su modelo de amenazas.
 - El comando de revisión depende de la ruta y las opciones del script del plugin de Codex, que pueden cambiar entre versiones.
 
 ## Licencia

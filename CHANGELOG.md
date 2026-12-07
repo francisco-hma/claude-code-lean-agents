@@ -6,7 +6,9 @@ Mechanical gate.
 
 - `scripts/gate.mjs` and `hooks/hooks.json`: a builder cannot close a task whose allowed-files scope, commit state or check command fail, and the Codex review command is denied until those checks have passed on the current HEAD.
 - Opt-in per task through `.lean-agents/task`; without it nothing changes. Two failed closes mark the task `blocked` in `.lean-agents/gate.json` for rescue.
-- Tests in `tests/gate.test.mjs`; no dependencies.
+- The first failed close is blocked; the second lets the builder stop with `blocked` for rescue; an internal gate error fails open. Approval is read from `.lean-agents/gate.json` (`status: passed` on the reported SHA), never inferred from the builder stopping.
+- Hardening: refuses a `.lean-agents/task` tracked by git; checks both sides of renames; runs the check only after scope and tree pass, and fails if the check changes the tree or moves HEAD; clamps the timeout to 840 s and kills the check's whole process group; caps the block reason at 8 KB; reads the review target from `--cwd`, `--cwd=` and `-C` like the companion does.
+- Tests in `tests/gate.test.mjs` (`node --test tests/gate.test.mjs`); no dependencies.
 
 ## 0.1.0 · 2026-12-07
 

@@ -31,12 +31,13 @@
   </picture>
 </p>
 
-Lean Agents is a Claude Code plugin that makes agentic development cheaper without making it sloppier. It does not add a router, a proxy or a server. It adds rules, two agents and a shared rules file, so that each kind of work runs on the cheapest model that does it well and every change is checked by someone who did not write it. It has four mechanisms:
+Lean Agents is a Claude Code plugin that makes agentic development cheaper without making it sloppier. It does not add a router, a proxy or a server. It adds rules, two agents and a shared rules file, so that each kind of work runs on the cheapest model that does it well and every change is checked by someone who did not write it. It has five mechanisms:
 
 - **One model per role: pay for the strongest model only where mistakes are expensive.** Opus writes plans and contracts and makes the hard calls. Sonnet builds, and can coordinate plans that are already approved. Haiku looks things up. Codex reviews, on its own quota. Opus builds only as a *rescue*, after a builder reports BLOCKED or fails the same criterion twice.
 - **Written contracts: every delegated task says what done means.** A contract has eight fields: goal, out of scope, invariants, base SHA, allowed files, acceptance criteria each with a test command, what to read and what not to load, and what to return. The builder answers with a closing report (DONE, BLOCKED or NEEDS_CONTEXT, final SHA, the test output that proves it, files touched, doubts). A well-specified contract is what lets a cheaper model do the work.
 - **Review scaled to risk: whoever reviews did not build.** Codex reviews against the contract and the diff, never against the builder's conversation. Routine work is reviewed once per batch, critical work once per task with Codex's strongest model, and irreversible steps get Codex plus an Opus reviewer. Without Codex, review falls back to Superpowers' reviewer; it is never skipped.
 - **Context in layers and cache discipline: load only what the task needs.** Global rules, then the project's `AGENTS.md`, then the contract, then references read by range and cited as `path:line`. The model is chosen when a session starts and never switched midway, and context is never cut by size, only at independent task boundaries, so the prompt cache keeps working.
+- **A mechanical gate: checks that do not depend on the model.** When a task opts in, a hook refuses to let the builder close until its changes stay inside the allowed files, everything is committed and the project's own check command passes, and it denies the Codex review until they have. It reuses the check command the project already has and adds no new tools. The first failed close is blocked, the second hands the task to rescue.
 
 Lean Agents builds on two projects: [Superpowers](https://github.com/obra/superpowers), whose subagent-driven development provides the plan → task → review loop, and the [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc), which provides the adversarial review. It changes who does each step of that loop, and how much each step costs.
 
@@ -70,10 +71,12 @@ flowchart LR
     C["Coordinator<br/>Opus or Sonnet"] -->|"where is it?"| E["explorer<br/>Haiku, read-only"]
     E -->|"handoff with path:line"| C
     C -->|"contract"| B["builder<br/>Sonnet"]
-    B -->|"DONE + proof"| R["Codex review<br/>contract + diff"]
+    B -->|"closes"| G["Mechanical gate<br/>tests · scope · commit"]
+    G -->|"fails: error tail"| B
+    G -->|"passed"| R["Codex review<br/>contract + diff"]
     R -->|"needs-attention"| B
     R -->|"approve"| C
-    B -->|"BLOCKED or 2 failures"| X["Rescue<br/>Opus"]
+    G -->|"2nd failure"| X["Rescue<br/>Opus"]
     X --> R
 ```
 
@@ -81,7 +84,7 @@ flowchart LR
 2. **Contract.** For each task, the coordinator writes or completes the contract. In Superpowers' subagent-driven development the task brief is the contract; the coordinator fills in what it lacks: invariants, allowed files, test commands and what not to load.
 3. **Explore, only if needed.** If the coordinator does not know where something is and finding it takes several searches, it sends the `explorer`. If it knows the file, it reads the range itself.
 4. **Build.** The `builder` implements exactly the contract from the given base SHA. Parallel builders each get their own git worktree.
-5. **Report.** The builder returns a closing report with the command it ran and the output that proves it. A claim without output does not count. If the project uses the mechanical gate (see [Configuration](#configuration)), the builder cannot close until its allowed-files scope, commit state and check command pass.
+5. **Report.** The builder returns a closing report with the command it ran and the output that proves it. A claim without output does not count. If the project uses the mechanical gate (see [Configuration](#configuration)), the first failed close is blocked and the reasons go back to the builder; the second lets it stop with `blocked` in `.lean-agents/gate.json` and the task goes to rescue. An internal gate error fails open. The coordinator confirms approval in `.lean-agents/gate.json` (`status: passed` on the reported SHA), never from the builder stopping.
 6. **Review.** Codex reviews the diff against the contract: compliance (every criterion met, nothing out of scope, nothing missing) and quality (defects, tests that really test, security, maintainability). A `needs-attention` verdict is fixed or escalated before the task closes.
 7. **Rescue.** If the builder reports BLOCKED or fails the same criterion twice, an Opus subagent receives the contract, the diff and the error, but not the failed trajectory.
 
@@ -205,7 +208,7 @@ Some rules are guaranteed by Claude Code itself; others are instructions the mod
 | The explorer's read-only tool list | Review depth by risk tier |
 | The builder cannot spawn agents | Waiting limits and output filtering |
 | The review command runs without a prompt only if you allow it | The same scope and two-failure rules when there is no task file |
-| With a task file: allowed files, commit state and the check before a builder closes, the stop after two failures, and Codex review only after the checks pass | |
+| With a task file: allowed files, commit state and the check before a builder closes (first failure blocked, second to rescue; internal errors fail open), and Codex review only after the checks pass | |
 
 ## Repository
 
@@ -273,7 +276,7 @@ Only through the shared rules file you add and the two agents it installs. The s
 - The only measurement so far is a single before/after comparison on one project (n = 1), with lines of code as a proxy for work. See [`benchmarks/`](benchmarks/README.md#known-limits).
 - Most rules are guidance, not enforcement: a coordinator can still dispatch a builder on Opus or skip the explorer. Check the [enforced vs guidance](#what-is-enforced-and-what-is-guidance) table.
 - Codex reviews spend Codex quota; frequent use of the strongest model on many critical tasks can exhaust a ChatGPT Plus plan.
-- The gate is opt-in per task and only as good as the project's own check command: if the check is weak, passing it proves little.
+- The gate is opt-in per task and only as good as the project's own check command: if the check is weak, passing it proves little. It refuses a task file tracked by git, but anyone with write access to the local filesystem is outside its threat model.
 - The review command depends on the Codex plugin's script path and flags, which can change between versions.
 
 ## License
