@@ -74,14 +74,11 @@ To make the cheap explorer replace Claude Code's built-in one, copy `agents/expl
 
 ## Early result
 
-In one real working session (7 December 2026, on the project aviation-weather-risk), the estimated quota cost was about 30% lower than doing the same work entirely with Opus.
+In one comparison on the same project (aviation-weather-risk: phases 1–7 before, phase 8 with this setup, December 2026), spend per line of code delivered was roughly **25–65% lower**, with a central estimate of about 50%. It is a single comparison (n = 1), not a benchmark: lines of code are a rough proxy, part of the earlier code was built by Codex and could not be separated, and the result depends on the kind of work.
 
-This is a single session (n = 1), not a benchmark, and the result depends on the kind of work.
-
-<!-- AUTHOR CHECK: fill in or remove each item below before publishing. -->
-- Number of tasks completed in the session: _[AUTHOR CHECK]_
-- How quota was measured: _[AUTHOR CHECK]_
-- Share of the work on Sonnet, Haiku and Codex: _[AUTHOR CHECK]_
+- **How it was measured:** the API-equivalent price of each session's tokens, divided by the lines of Python added.
+- **Phase 8 split, by cost:** about 60% Sonnet and 40% Opus.
+- **Codex reviews in phase 8:** 36, outside Claude's quota.
 
 ## Measuring it
 

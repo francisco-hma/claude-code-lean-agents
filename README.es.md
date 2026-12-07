@@ -76,14 +76,11 @@ Para que el explorador barato sustituya al de Claude Code, copia `agents/explore
 
 ## Resultado preliminar
 
-En una sesión de trabajo real (7 de diciembre de 2026, en el proyecto aviation-weather-risk), el coste estimado en cuota fue alrededor de un 30 % menor que haciendo el mismo trabajo todo con Opus.
+En una comparación sobre el mismo proyecto (aviation-weather-risk: fases 1–7 antes, fase 8 con este método, diciembre de 2026), el gasto por línea de código entregada fue aproximadamente **entre un 25 % y un 65 % menor**, con una estimación central de alrededor del 50 %. Es una sola comparación (n = 1), no un benchmark: las líneas de código son una medida aproximada, parte del código anterior lo construyó Codex y no se pudo separar, y el resultado depende del tipo de trabajo.
 
-Es una sola sesión (n = 1), no un benchmark, y el resultado depende del tipo de trabajo.
-
-<!-- AUTHOR CHECK: rellena o quita cada punto antes de publicar. -->
-- Número de tareas terminadas en la sesión: _[AUTHOR CHECK]_
-- Cómo se midió la cuota: _[AUTHOR CHECK]_
-- Qué parte del trabajo fue a Sonnet, Haiku y Codex: _[AUTHOR CHECK]_
+- **Cómo se midió:** el precio equivalente en API de los tokens de cada sesión, dividido entre las líneas de Python añadidas.
+- **Reparto de la fase 8, en coste:** alrededor de un 60 % Sonnet y un 40 % Opus.
+- **Revisiones de Codex en la fase 8:** 36, fuera de la cuota de Claude.
 
 ## Cómo medirlo
 
