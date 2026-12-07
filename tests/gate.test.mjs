@@ -336,9 +336,10 @@ test('a check that rewrites the task file is not passed', () => {
   const tf = path.join(gdir(dir), 'task');
   task(dir, { base, allowed: 'a.txt', check: `echo '# tampered' >> '${tf}'` });
   const r = stop(dir);
-  assert.equal(r.out.decision, 'block');
-  assert.match(r.out.reason, /task file changed/);
-  assert.notEqual(gate(dir).status, 'passed');
+  // The task identity changed during the check: stale, nothing approved, nothing written to gate.json.
+  assert.equal(r.out, null);
+  assert.equal(fs.existsSync(path.join(gdir(dir), 'gate.json')), false);
+  assert.equal(verify(dir).code, 1);
 });
 
 test('verify: unreadable task file fails closed (exit 1), absent file stays no task', () => {
@@ -476,9 +477,8 @@ test('a stop that finishes after done + re-activation of an identical task does 
       task(dir, fields); // identical content, same SHA, new activation
     },
   });
-  assert.equal(res.decision, 'block');
-  assert.match(res.reason, /task file changed/);
-  assert.notEqual(JSON.parse(fs.readFileSync(path.join(gd, 'gate.json'), 'utf8')).status, 'passed');
+  assert.equal(res, null);
+  assert.equal(fs.existsSync(path.join(gd, 'gate.json')), false);
   assert.equal(verify(dir).code, 1);
 });
 
@@ -490,4 +490,22 @@ test('rewriting the task with identical content is a new activation', () => {
   assert.equal(verify(dir).code, 0);
   task(dir, fields);
   assert.equal(verify(dir).code, 1);
+});
+
+test('a stale stop finishing after the new activation passed leaves the approval intact', async () => {
+  const { dir, base } = mkRepo();
+  const fields = { base, allowed: '**', check: 'true' };
+  task(dir, fields);
+  const res = await gateMod.stop({ cwd: dir }, {
+    afterSnapshot: () => {
+      assert.equal(gateMod.done(dir).code, 0);
+      task(dir, fields);
+      assert.equal(stop(dir).out, null); // new activation passes while the old check is still "running"
+      assert.equal(verify(dir).code, 0);
+    },
+  });
+  assert.equal(res, null);
+  assert.equal(verify(dir).code, 0);
+  assert.equal(gate(dir).status, 'passed');
+  assert.match(fs.readFileSync(path.join(gdir(dir), 'gate-log.csv'), 'utf8'), /,stale,/);
 });

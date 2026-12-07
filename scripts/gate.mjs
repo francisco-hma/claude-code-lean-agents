@@ -212,17 +212,22 @@ export async function stop(input, hooks = {}) {
   if (!failures.length) {
     // Only the snapshot may be approved: HEAD, task and tree must still match it.
     const headNow = git(root, ['rev-parse', '--verify', '-q', 'HEAD']) || '';
-    const tNow = readTaskOrNull(taskFile);
     const left = dirty(root);
     if (left === null) failures.push('could not inspect the repository: git status');
-    else if (headNow !== head0 || tNow === null || tNow.act !== act || left.length) {
-      failures.push(`The tree changed or HEAD moved while the gate ran (HEAD ${head0.slice(0, 12)} -> ${headNow.slice(0, 12)}; task file ${tNow !== null && tNow.act === act ? 'unchanged' : 'changed'}). A check must not modify files or commit.${left.length ? `\n${list(left)}` : ''}`);
+    else if (headNow !== head0 || left.length) {
+      failures.push(`The tree changed or HEAD moved while the gate ran (HEAD ${head0.slice(0, 12)} -> ${headNow.slice(0, 12)}). A check must not modify files or commit.${left.length ? `\n${list(left)}` : ''}`);
     }
   }
 
-  // Last look before recording: a stop that outlived a cancel and re-dispatch must never write `passed`.
+  // Last look before recording: if this activation is no longer current (task cancelled, retired or re-dispatched), this stop is not its close any more.
+  // It writes nothing to gate.json (a late write must never replace the live approval), only a `stale` CSV line, and does not block.
   const tEnd = readTaskOrNull(taskFile);
-  if (tEnd === null || tEnd.act !== act) failures.push('task was replaced during the check');
+  if (tEnd === null || tEnd.act !== act) {
+    const csvStale = path.join(dir, 'gate-log.csv');
+    const hdr = fs.existsSync(csvStale) ? '' : 'timestamp,task_hash,attempt,status,head,check_seconds\n';
+    fs.appendFileSync(csvStale, `${hdr}${new Date().toISOString()},${hash.slice(0, 12)},0,stale,${head0.slice(0, 12)},${checkSeconds}\n`);
+    return null;
+  }
 
   const stateFile = path.join(dir, 'gate.json');
   const prev = readState(stateFile);
