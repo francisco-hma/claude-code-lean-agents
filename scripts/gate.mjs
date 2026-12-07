@@ -93,7 +93,7 @@ const dirty = (root) => {
 
 // Identity of one activation of the task file: content plus inode and times, so cancelling and re-dispatching an identical contract is a new activation.
 // readTask throws when the file cannot be read; readTaskOrNull maps that to null.
-function readTask(file) {
+export function readTask(file) {
   const fd = fs.openSync(file, 'r');
   try {
     const raw = fs.readFileSync(fd, 'utf8');
@@ -156,7 +156,7 @@ function blockReason(attempts, failures, logPath) {
   return head + body + foot;
 }
 
-// hooks.afterSnapshot is a test seam: it runs right after HEAD is captured.
+// hooks.afterSnapshot and hooks.beforeWrite are test seams: they run right after HEAD is captured and right before the state write.
 export async function stop(input, hooks = {}) {
   const root = repoRoot(input.cwd);
   if (!root) return null;
@@ -220,7 +220,7 @@ export async function stop(input, hooks = {}) {
   }
 
   // Last look before recording: if this activation is no longer current (task cancelled, retired or re-dispatched), this stop is not its close any more.
-  // It writes nothing to gate.json (a late write must never replace the live approval), only a `stale` CSV line, and does not block.
+  // It records only a `stale` CSV line and does not block.
   const tEnd = readTaskOrNull(taskFile);
   if (tEnd === null || tEnd.act !== act) {
     const csvStale = path.join(dir, 'gate-log.csv');
@@ -229,7 +229,9 @@ export async function stop(input, hooks = {}) {
     return null;
   }
 
-  const stateFile = path.join(dir, 'gate.json');
+  // State is keyed by activation: this stop can only ever touch its own activation's file, so a late write cannot disturb the current one.
+  const stateDir = path.join(dir, 'state');
+  const stateFile = path.join(stateDir, `${act}.json`);
   const prev = readState(stateFile);
   const prevAttempts = prev && prev.activation === act ? Number(prev.attempts) || 0 : 0;
   let attempts = prevAttempts;
@@ -241,7 +243,11 @@ export async function stop(input, hooks = {}) {
     if (attempts < MAX_ATTEMPTS) { st = 'failed'; blocking = true; } else st = 'blocked';
   }
   const now = new Date().toISOString();
-  fs.writeFileSync(stateFile, JSON.stringify({ task_hash: hash, activation: act, attempts, status: st, head: head0, updated: now }, null, 2) + '\n');
+  if (hooks.beforeWrite) hooks.beforeWrite();
+  fs.mkdirSync(stateDir, { recursive: true });
+  const tmp = `${stateFile}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ task_hash: hash, activation: act, attempts, status: st, head: head0, updated: now }, null, 2) + '\n');
+  fs.renameSync(tmp, stateFile);
   const csv = path.join(dir, 'gate-log.csv');
   const header = fs.existsSync(csv) ? '' : 'timestamp,task_hash,attempt,status,head,check_seconds\n';
   fs.appendFileSync(csv, `${header}${now},${hash.slice(0, 12)},${attempts},${st},${head0.slice(0, 12)},${checkSeconds}\n`);
@@ -267,7 +273,7 @@ export function verify(repoPath) {
   if (!parsed.base || !parsed.check) return { code: 1, msg: 'malformed task file (needs "base:" and a non-empty "check:")' };
   const head = git(root, ['rev-parse', '--verify', '-q', 'HEAD']);
   if (!head) return { code: 1, msg: 'could not inspect the repository: git rev-parse HEAD' };
-  const state = readState(path.join(dir, 'gate.json'));
+  const state = readState(path.join(dir, 'state', `${act}.json`));
   if (!(state && state.status === 'passed' && state.head === head && state.activation === act)) {
     return { code: 1, msg: `mechanical checks have not passed on HEAD ${head.slice(0, 12)}; run them before the Codex review` };
   }
@@ -289,14 +295,9 @@ export function done(repoPath) {
   const file = path.join(dir, 'task');
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
   const aside = path.join(dir, `task.done-${ts}`);
-  // Approval first, task second: if the second step fails, no approval survives; a retry finishes the job (also when only a leftover gate.json remains).
-  let archivedState = false;
-  try { fs.renameSync(path.join(dir, 'gate.json'), path.join(dir, `gate.done-${ts}.json`)); archivedState = true; } catch (e) {
-    if (!(e && e.code === 'ENOENT')) return { code: 1, msg: `could not retire the gate state: ${clip(String(e && e.message), 200)}` };
-  }
   try { fs.renameSync(file, aside); } catch (e) {
-    if (e && e.code === 'ENOENT') return { code: 0, msg: archivedState ? 'no task (leftover gate state retired)' : 'no task' };
-    return { code: 1, msg: `gate state retired but could not retire the task file: ${clip(String(e && e.message), 200)}` };
+    if (e && e.code === 'ENOENT') return { code: 0, msg: 'no task' };
+    return { code: 1, msg: `could not retire the task file: ${clip(String(e && e.message), 200)}` };
   }
   return { code: 0, msg: `task retired: ${path.basename(aside)}` };
 }

@@ -35,7 +35,9 @@ function run(mode, input) {
   return { code: r.status, out: r.stdout.trim() ? JSON.parse(r.stdout) : null, err: r.stderr };
 }
 const stop = (dir) => run('stop', { cwd: dir, agent_type: 'lean-agents:builder' });
-const gate = (dir) => JSON.parse(fs.readFileSync(path.join(gdir(dir), 'gate.json'), 'utf8'));
+const stateDir = (dir) => path.join(gdir(dir), 'state');
+// State of the current activation of the task file.
+const gate = (dir) => JSON.parse(fs.readFileSync(path.join(stateDir(dir), `${gateMod.readTask(path.join(gdir(dir), 'task')).act}.json`), 'utf8'));
 const commitFile = (dir, f, c = 'x\n') => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), c); sh(dir, `git add -A && git commit -qm "${f}"`); };
 const verify = (arg) => { const r = spawnSync('node', [GATE, 'verify', ...(arg === undefined ? [] : [arg])], { encoding: 'utf8' }); return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
 // Make every git command that reads the index fail, run fn, restore.
@@ -74,7 +76,7 @@ test('pass: exit 0, no output, status passed, csv written, working tree untouche
   assert.equal(csv[0], 'timestamp,task_hash,attempt,status,head,check_seconds');
   assert.equal(csv.length, 3);
   assert.equal(sh(dir, 'git status --porcelain --untracked-files=all'), '');
-  assert.ok(fs.existsSync(path.join(dir, '.git', 'lean-agents', 'gate.json')));
+  assert.ok(fs.existsSync(path.join(dir, '.git', 'lean-agents', 'state')));
 });
 
 test('check failure: block with tail of at most 40 lines', () => {
@@ -272,7 +274,7 @@ test('parallel worktrees keep separate gate state', () => {
   sh(dir, `git worktree add -q -b side ${wt}`);
   task(dir, { base, allowed: 'a.txt', check: 'true' });
   assert.equal(stop(wt).out, null);
-  assert.equal(fs.existsSync(path.join(gdir(wt), 'gate.json')), false);
+  assert.equal(fs.existsSync(stateDir(wt)), false);
   task(wt, { base, allowed: 'a.txt', check: 'false' });
   assert.equal(stop(wt).out.decision, 'block');
   assert.equal(stop(dir).out, null);
@@ -336,9 +338,9 @@ test('a check that rewrites the task file is not passed', () => {
   const tf = path.join(gdir(dir), 'task');
   task(dir, { base, allowed: 'a.txt', check: `echo '# tampered' >> '${tf}'` });
   const r = stop(dir);
-  // The task identity changed during the check: stale, nothing approved, nothing written to gate.json.
+  // The task identity changed during the check: stale, nothing approved, nothing written to state/.
   assert.equal(r.out, null);
-  assert.equal(fs.existsSync(path.join(gdir(dir), 'gate.json')), false);
+  assert.equal(fs.existsSync(stateDir(dir)), false);
   assert.equal(verify(dir).code, 1);
 });
 
@@ -382,8 +384,7 @@ test('done: retires the task, keeps state and logs; next stop is silent without 
   const files = fs.readdirSync(gdir(dir));
   assert.equal(files.includes('task'), false);
   assert.equal(files.some((f) => f.startsWith('task.done-')), true);
-  assert.equal(files.includes('gate.json'), false);
-  assert.equal(files.some((f) => /^gate\.done-.*\.json$/.test(f)), true);
+  assert.equal(files.includes('state'), true);
   assert.equal(files.includes('gate-log.csv'), true);
   const s = stop(dir);
   assert.equal(s.code, 0);
@@ -402,12 +403,12 @@ test('task file with check missing or empty is malformed: stop blocks, verify ex
     const r = stop(dir);
     assert.equal(r.out.decision, 'block');
     assert.match(r.out.reason, /missing or empty "check:"/);
-    assert.equal(fs.existsSync(path.join(gdir(dir), 'gate.json')), false);
+    assert.equal(fs.existsSync(stateDir(dir)), false);
     assert.equal(verify(dir).code, 1);
   }
 });
 
-test('done retires the approval: an identical task on the same SHA starts at attempt 0', () => {
+test('done retires the approval (state is per activation): an identical task on the same SHA starts at attempt 0', () => {
   const { dir, base } = mkRepo();
   const fields = { base, allowed: '**', check: 'test -f never-there' };
   task(dir, { ...fields, check: 'true' });
@@ -424,43 +425,16 @@ test('done retires the approval: an identical task on the same SHA starts at att
   assert.equal(gate(dir).attempts, 1);
 });
 
-test('done interrupted after archiving gate.json: re-activating the same task has no approval', () => {
-  const { dir, base } = mkRepo();
-  task(dir, { base, allowed: '**', check: 'true' });
-  assert.equal(stop(dir).out, null);
-  assert.equal(verify(dir).code, 0);
-  // Simulate a `done` interrupted after archiving gate.json (task rename failed): task still present, approval gone.
-  fs.renameSync(path.join(gdir(dir), 'gate.json'), path.join(gdir(dir), 'gate.done-x.json'));
-  assert.equal(verify(dir).code, 1);
-  // The task is re-dispatched identically: still no approval.
-  const raw = fs.readFileSync(path.join(gdir(dir), 'task'), 'utf8');
-  fs.rmSync(path.join(gdir(dir), 'task'));
-  fs.writeFileSync(path.join(gdir(dir), 'task'), raw);
-  assert.equal(verify(dir).code, 1);
-});
-
-test('done: a leftover gate.json without a task file is archived by a retry (exit 0)', () => {
-  const { dir, base } = mkRepo();
-  task(dir, { base, allowed: '**', check: 'true' });
-  assert.equal(stop(dir).out, null);
-  fs.renameSync(path.join(gdir(dir), 'task'), path.join(gdir(dir), 'task.done-manual'));
-  const r = spawnSync('node', [GATE, 'done', dir], { encoding: 'utf8' });
-  assert.equal(r.status, 0);
-  const files = fs.readdirSync(gdir(dir));
-  assert.equal(files.includes('gate.json'), false);
-  assert.equal(files.some((f) => /^gate\.done-.*\.json$/.test(f)), true);
-});
-
 test('done: a failing rename exits 1 and a retry completes without a reusable approval', () => {
   const { dir, base } = mkRepo();
   task(dir, { base, allowed: '**', check: 'true' });
   assert.equal(stop(dir).out, null);
   const gd = gdir(dir);
-  fs.chmodSync(gd, 0o555); // renames inside the folder now fail for both files
+  fs.chmodSync(gd, 0o555); // the rename inside the folder now fails
   let r;
   try { r = spawnSync('node', [GATE, 'done', dir], { encoding: 'utf8' }); } finally { fs.chmodSync(gd, 0o755); }
   assert.equal(r.status, 1);
-  // The retry now completes both.
+  // The retry completes.
   assert.equal(spawnSync('node', [GATE, 'done', dir], { encoding: 'utf8' }).status, 0);
   task(dir, { base, allowed: '**', check: 'true' });
   assert.equal(verify(dir).code, 1);
@@ -478,7 +452,7 @@ test('a stop that finishes after done + re-activation of an identical task does 
     },
   });
   assert.equal(res, null);
-  assert.equal(fs.existsSync(path.join(gd, 'gate.json')), false);
+  assert.equal(fs.existsSync(stateDir(dir)), false);
   assert.equal(verify(dir).code, 1);
 });
 
@@ -508,4 +482,22 @@ test('a stale stop finishing after the new activation passed leaves the approval
   assert.equal(verify(dir).code, 0);
   assert.equal(gate(dir).status, 'passed');
   assert.match(fs.readFileSync(path.join(gdir(dir), 'gate-log.csv'), 'utf8'), /,stale,/);
+});
+
+test('a stop made stale after its last task read cannot overwrite the new activation approval', async () => {
+  const { dir, base } = mkRepo();
+  const fields = { base, allowed: '**', check: 'true' };
+  task(dir, fields);
+  const res = await gateMod.stop({ cwd: dir }, {
+    beforeWrite: () => {
+      assert.equal(gateMod.done(dir).code, 0);
+      task(dir, fields); // identical content, new activation
+      assert.equal(stop(dir).out, null);
+      assert.equal(verify(dir).code, 0);
+    },
+  });
+  assert.equal(res, null);
+  assert.equal(verify(dir).code, 0);
+  assert.equal(gate(dir).status, 'passed');
+  assert.equal(fs.readdirSync(stateDir(dir)).length, 2); // the old activation wrote only its own file
 });
