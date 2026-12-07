@@ -1,11 +1,8 @@
-# F2 · un modelo por papel para Claude Code
+# Lean agents para Claude Code
 
 [English](README.md)
 
-<!-- AUTHOR CHECK: una línea sobre qué significa «F2». -->
-**F2** significa: _[AUTHOR CHECK]_.
-
-F2 es un conjunto pequeño de reglas para el desarrollo con agentes en Claude Code y Codex. Cada tipo de trabajo va al modelo más barato que lo hace bien, cada tarea delegada lleva un contrato escrito y cada cambio lo revisa un agente que no lo ha construido.
+Lean agents es un conjunto pequeño de reglas para el desarrollo con agentes en Claude Code y Codex. Cada tipo de trabajo va al modelo más barato que lo hace bien, cada tarea delegada lleva un contrato escrito y cada cambio lo revisa un agente que no lo ha construido.
 
 No añade infraestructura nueva: aprovecha los agentes y ajustes de Claude Code, el desarrollo con subagentes de [Superpowers](https://github.com/obra/superpowers) y el [plugin de Codex para Claude Code](https://github.com/openai/codex-plugin-cc).
 
@@ -16,7 +13,7 @@ No añade infraestructura nueva: aprovecha los agentes y ajustes de Claude Code,
 - El [plugin de Codex para Claude Code](https://github.com/openai/codex-plugin-cc). Necesita una cuenta de ChatGPT o una API key de OpenAI, y cada revisión gasta cuota de Codex.
 - Node 18.18 o posterior, para ejecutar el script de revisión de Codex.
 
-**Sin Codex** F2 sigue funcionando: la revisión pasa al revisor de Superpowers, como dice la skill. La revisión nunca se salta.
+**Sin Codex** sigue funcionando: la revisión pasa al revisor de Superpowers, como dice la skill. La revisión nunca se salta.
 
 ## La idea
 
@@ -43,7 +40,7 @@ flowchart LR
 
 La profundidad de la revisión va según el riesgo: lo rutinario se revisa una vez por lote, lo crítico una vez por tarea con el modelo más fuerte de Codex, y los pasos irreversibles (congelar un modelo o un protocolo, abrir un test sellado) llevan Codex más un revisor Opus.
 
-La skill de [`skills/f2-architecture/SKILL.md`](skills/f2-architecture/SKILL.md) tiene las reglas completas: los dos modos de coordinación, los papeles, el contexto por capas, el contrato, el informe de cierre, la política de revisión y el cuidado de la caché. Está en inglés para que sirva a más gente.
+La skill de [`skills/lean-agents/SKILL.md`](skills/lean-agents/SKILL.md) tiene las reglas completas: los dos modos de coordinación, los papeles, el contexto por capas, el contrato, el informe de cierre, la política de revisión y el cuidado de la caché. Está en inglés para que sirva a más gente.
 
 ## Ejemplo
 
@@ -54,16 +51,16 @@ Los ejemplos están en inglés, como la skill.
 
 ## Qué trae el plugin
 
-- **Skill `f2-architecture`:** las reglas, que se cargan cuando Claude coordina trabajo con subagentes.
+- **Skill `lean-agents`:** las reglas, que se cargan cuando Claude coordina trabajo con subagentes.
 - **Agente `explorer`:** Haiku, herramientas de solo lectura y traspasos cortos con `ruta:línea`.
 - **Agente `builder`:** Sonnet, implementa un contrato, no puede lanzar agentes y para con BLOCKED tras dos fallos.
-- **Plantilla [`agents-md-template.md`](skills/f2-architecture/references/agents-md-template.md):** normas compartidas por Claude Code y Codex, para copiar a `~/.codex/AGENTS.md`.
+- **Plantilla [`agents-md-template.md`](skills/lean-agents/references/agents-md-template.md):** normas compartidas por Claude Code y Codex, para copiar a `~/.codex/AGENTS.md`.
 
 ## Instalación
 
 ```
-/plugin marketplace add francisco-hma/claude-code-f2
-/plugin install f2@claude-code-f2
+/plugin marketplace add francisco-hma/claude-code-lean-agents
+/plugin install lean-agents@claude-code-lean-agents
 ```
 
 Después:

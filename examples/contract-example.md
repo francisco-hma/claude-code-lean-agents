@@ -1,6 +1,6 @@
 # Example contract
 
-An illustrative contract in the format the `f2-architecture` skill defines. The project, paths and SHA are made up. The coordinator writes it and passes the builder only its path.
+An illustrative contract in the format the `lean-agents` skill defines. The project, paths and SHA are made up. The coordinator writes it and passes the builder only its path.
 
 ---
 

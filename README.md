@@ -1,11 +1,8 @@
-# F2 · one model per role for Claude Code
+# Lean agents for Claude Code
 
 [Español](README.es.md)
 
-<!-- AUTHOR CHECK: one line on what "F2" stands for. -->
-**F2** stands for: _[AUTHOR CHECK]_.
-
-F2 is a small set of rules for agentic development with Claude Code and Codex. Each kind of work runs on the cheapest model that does it well, every delegated task carries a written contract, and every change is reviewed by an agent that did not build it.
+Lean agents is a small set of rules for agentic development with Claude Code and Codex. Each kind of work runs on the cheapest model that does it well, every delegated task carries a written contract, and every change is reviewed by an agent that did not build it.
 
 It adds no new infrastructure: it reuses Claude Code's agents and settings, [Superpowers](https://github.com/obra/superpowers)' subagent-driven development and the [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc).
 
@@ -16,7 +13,7 @@ It adds no new infrastructure: it reuses Claude Code's agents and settings, [Sup
 - The [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc). It needs a ChatGPT account or an OpenAI API key, and each review spends Codex quota.
 - Node 18.18 or later, to run the Codex review script.
 
-**Without Codex** F2 still works: review falls back to Superpowers' reviewer, as the skill says. Review is never skipped.
+**Without Codex** it still works: review falls back to Superpowers' reviewer, as the skill says. Review is never skipped.
 
 ## The idea
 
@@ -43,7 +40,7 @@ flowchart LR
 
 Review depth scales with risk: routine work is reviewed once per batch, critical work once per task with Codex's strongest model, and irreversible steps (freezing a model or protocol, opening a sealed test set) get Codex plus an Opus reviewer.
 
-The skill in [`skills/f2-architecture/SKILL.md`](skills/f2-architecture/SKILL.md) holds the full rules: the two coordination modes, roles, context layers, the contract, the closing report, the review policy and cache hygiene.
+The skill in [`skills/lean-agents/SKILL.md`](skills/lean-agents/SKILL.md) holds the full rules: the two coordination modes, roles, context layers, the contract, the closing report, the review policy and cache hygiene.
 
 ## Example
 
@@ -52,16 +49,16 @@ The skill in [`skills/f2-architecture/SKILL.md`](skills/f2-architecture/SKILL.md
 
 ## What is in the plugin
 
-- **Skill `f2-architecture`:** the rules, loaded when Claude coordinates subagent work.
+- **Skill `lean-agents`:** the rules, loaded when Claude coordinates subagent work.
 - **Agent `explorer`:** Haiku, read-only tools, short handoffs with `path:line`.
 - **Agent `builder`:** Sonnet, implements one contract, cannot spawn agents, stops with BLOCKED after two failures.
-- **Template [`agents-md-template.md`](skills/f2-architecture/references/agents-md-template.md):** shared rules for Claude Code and Codex, to copy to `~/.codex/AGENTS.md`.
+- **Template [`agents-md-template.md`](skills/lean-agents/references/agents-md-template.md):** shared rules for Claude Code and Codex, to copy to `~/.codex/AGENTS.md`.
 
 ## Install
 
 ```
-/plugin marketplace add francisco-hma/claude-code-f2
-/plugin install f2@claude-code-f2
+/plugin marketplace add francisco-hma/claude-code-lean-agents
+/plugin install lean-agents@claude-code-lean-agents
 ```
 
 Then:

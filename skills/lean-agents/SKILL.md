@@ -1,11 +1,11 @@
 ---
-name: f2-architecture
+name: lean-agents
 description: Use when coordinating multi-step development with subagents in Claude Code — choosing which model coordinates, builds, explores or reviews, writing a task contract, dispatching builders, or deciding how much independent review (Codex or Claude) a change needs. Also use when setting up AGENTS.md shared between Claude Code and Codex.
 ---
 
-# F2: lightweight contracts, one model per role
+# Lean agents: lightweight contracts, one model per role
 
-F2 is a way to split agentic development so that each kind of work runs on the cheapest model that does it well, and every change is reviewed by someone who did not build it. It reuses what Claude Code and Superpowers already provide; it adds rules, not infrastructure.
+Lean agents is a way to split agentic development so that each kind of work runs on the cheapest model that does it well, and every change is reviewed by someone who did not build it. It reuses what Claude Code and Superpowers already provide; it adds rules, not infrastructure.
 
 ## Two coordination modes, same infrastructure
 

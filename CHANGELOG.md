@@ -4,7 +4,7 @@
 
 First release.
 
-- Skill `f2-architecture`: two coordination modes, roles, context in layers, task contract, closing report, risk-based review policy with Codex, cache hygiene.
+- Skill `lean-agents`: two coordination modes, roles, context in layers, task contract, closing report, risk-based review policy with Codex, cache hygiene.
 - Agent `explorer`: Haiku, read-only, short handoffs with `path:line`.
 - Agent `builder`: Sonnet, implements one contract, cannot spawn agents.
 - Template `agents-md-template.md`: shared rules for Claude Code and Codex.
