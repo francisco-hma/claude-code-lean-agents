@@ -37,11 +37,9 @@ function run(mode, input) {
 const stop = (dir) => run('stop', { cwd: dir, agent_type: 'lean-agents:builder' });
 const gate = (dir) => JSON.parse(fs.readFileSync(path.join(gdir(dir), 'gate.json'), 'utf8'));
 const commitFile = (dir, f, c = 'x\n') => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), c); sh(dir, `git add -A && git commit -qm "${f}"`); };
-const reviewCmd = (dir, extra = '') => ({ cwd: os.tmpdir(), tool_input: { command: `node /x/codex-companion.mjs adversarial-review --wait --cwd ${dir} ${extra}` } });
-const verdict = (command, cwd = os.tmpdir()) => {
-  const o = run('review', { cwd, tool_input: { command } }).out;
-  return o ? o.hookSpecificOutput.permissionDecision : 'allow';
-};
+const verify = (arg) => { const r = spawnSync('node', [GATE, 'verify', ...(arg === undefined ? [] : [arg])], { encoding: 'utf8' }); return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
+// Make every git command that reads the index fail, run fn, restore.
+const withBrokenIndex = (dir, fn) => { const idx = path.join(dir, '.git', 'index'); fs.chmodSync(idx, 0); try { return fn(); } finally { fs.chmodSync(idx, 0o644); } };
 
 test('no task file: silent, no files created', () => {
   const { dir } = mkRepo();
@@ -49,7 +47,7 @@ test('no task file: silent, no files created', () => {
   assert.equal(r.code, 0);
   assert.equal(r.out, null);
   assert.equal(fs.existsSync(gdir(dir)), false);
-  assert.equal(run('review', reviewCmd(dir)).out, null);
+  assert.deepEqual(verify(dir), { code: 0, out: 'no task', err: '' });
 });
 
 test('malformed task file blocks', () => {
@@ -156,34 +154,6 @@ test('timeout fails the check', () => {
   assert.match(r.out.reason, /timeout after 1s/);
 });
 
-test('review: deny when no pass recorded', () => {
-  const { dir, base } = mkRepo();
-  task(dir, { base, allowed: 'a.txt' });
-  const r = run('review', reviewCmd(dir));
-  assert.equal(r.out.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(r.out.hookSpecificOutput.permissionDecisionReason, /mechanical checks have not passed on HEAD/);
-});
-
-test('review: allow when passed on HEAD; deny after HEAD moves; deny after task changes', () => {
-  const { dir, base } = mkRepo();
-  task(dir, { base, allowed: '**', check: 'true' });
-  assert.equal(stop(dir).out, null);
-  assert.equal(run('review', reviewCmd(dir)).out, null);
-  commitFile(dir, 'more.txt');
-  assert.equal(run('review', reviewCmd(dir)).out.hookSpecificOutput.permissionDecision, 'deny');
-  assert.equal(stop(dir).out, null);
-  assert.equal(run('review', reviewCmd(dir)).out, null);
-  task(dir, { base, allowed: '**', check: 'true # edited' });
-  assert.equal(run('review', reviewCmd(dir)).out.hookSpecificOutput.permissionDecision, 'deny');
-});
-
-test('review: non-review Bash commands are silent', () => {
-  const { dir, base } = mkRepo();
-  task(dir, { base, allowed: 'a.txt' });
-  assert.equal(run('review', { cwd: dir, tool_input: { command: 'ls -la' } }).out, null);
-  assert.equal(run('review', { cwd: dir, tool_input: { command: 'node codex-companion.mjs status' } }).out, null);
-});
-
 test('fails open on garbage input', () => {
   const r = spawnSync('node', [GATE, 'stop'], { input: 'not json', encoding: 'utf8' });
   assert.equal(r.status, 0);
@@ -200,7 +170,7 @@ test('a tracked .lean-agents/task in the working tree is ignored: the check does
   assert.equal(r.out, null);
   assert.equal(fs.existsSync(marker), false);
   assert.equal(fs.existsSync(gdir(dir)), false);
-  assert.equal(run('review', reviewCmd(dir)).out, null);
+  assert.equal(verify(dir).out, 'no task');
 });
 
 test('rename of an out-of-scope file into an allowed path fails', () => {
@@ -310,113 +280,63 @@ test('parallel worktrees keep separate gate state', () => {
   assert.equal(gate(wt).status, 'failed');
 });
 
-test('review: target parsing follows the companion, with two repos in different states', () => {
-  const a = mkRepo(); // task, not passed -> deny
-  task(a.dir, { base: a.base, allowed: 'a.txt' });
-  const b = mkRepo(); // task, passed -> allow
-  task(b.dir, { base: b.base, allowed: 'a.txt', check: 'true' });
-  assert.equal(stop(b.dir).out, null);
-  const cmd = (args) => `node /x/codex-companion.mjs adversarial-review ${args}`;
-  // the documented multi-line invocation
-  const documented = (repo) => `node /p/scripts/codex-companion.mjs adversarial-review --wait \\\n  --cwd ${repo} --base ${b.base} --model m \\\n  "Contract: /c.md. Review compliance and quality."`;
-  assert.equal(verdict(documented(b.dir), a.dir), 'allow');
-  assert.equal(verdict(documented(a.dir), b.dir), 'deny');
-  assert.equal(verdict(cmd(`--cwd ${b.dir}`), a.dir), 'allow');
-  assert.equal(verdict(cmd(`--cwd=${b.dir}`)), 'allow');
-  assert.equal(verdict(cmd(`--cwd=${a.dir}`)), 'deny');
-  assert.equal(verdict(cmd(`-C ${b.dir}`)), 'allow');
-  assert.equal(verdict(cmd(`-C ${a.dir}`)), 'deny');
-  assert.equal(verdict(cmd(`--wait --cwd "${b.dir}" --base x`)), 'allow');
-  // -m takes a value, so it cannot swallow --cwd
-  assert.equal(verdict(cmd(`-m gpt --cwd ${a.dir}`)), 'deny');
-  assert.equal(verdict(cmd(`-m gpt --cwd ${b.dir}`)), 'allow');
-  // options after the focus text count, and the last value wins
-  assert.equal(verdict(cmd(`--wait "Contract: x" --cwd ${a.dir}`)), 'deny');
-  assert.equal(verdict(cmd(`--cwd ${a.dir} "focus" --cwd ${b.dir}`)), 'allow');
-  assert.equal(verdict(cmd(`--cwd ${b.dir} "focus" -C ${a.dir}`)), 'deny');
-  // after -- everything is focus text
-  assert.equal(verdict(cmd(`--cwd ${b.dir} -- --cwd ${a.dir}`)), 'allow');
-  // a quoted focus text containing --cwd is one positional
-  assert.equal(verdict(cmd(`--cwd ${b.dir} "see --cwd ${a.dir}"`)), 'allow');
-  // a single argument is re-split like the companion does
-  assert.equal(verdict(cmd(`"--wait --cwd ${a.dir}"`)), 'deny');
-  // the plain review subcommand is gated too
-  assert.equal(verdict(`node /x/codex-companion.mjs review --cwd ${a.dir}`), 'deny');
-  // any review in a compound command is checked
-  assert.equal(verdict(`${cmd(`--cwd ${b.dir}`)}; ${cmd(`--cwd ${a.dir}`)}`), 'deny');
-  for (const op of [' && ', ' || ', ' | ', ' & ', '\n']) {
-    assert.equal(verdict(`${cmd(`--cwd ${b.dir}`)}${op}${cmd(`--cwd ${a.dir}`)}`), 'deny', JSON.stringify(op));
-    assert.equal(verdict(`${cmd(`--cwd ${b.dir}`)}${op}${cmd(`--cwd ${b.dir}`)}`), 'allow', JSON.stringify(op));
-  }
+
+test('verify: usage errors exit 2', () => {
+  assert.equal(verify().code, 2);
+  assert.equal(verify('relative/path').code, 2);
+  assert.equal(verify(path.join(os.tmpdir(), 'gate-does-not-exist')).code, 2);
 });
 
-test('review: no explicit literal absolute --cwd is denied', () => {
-  const b = mkRepo();
-  task(b.dir, { base: b.base, allowed: 'a.txt', check: 'true' });
-  assert.equal(stop(b.dir).out, null);
-  const cmd = (args) => `node /x/codex-companion.mjs adversarial-review ${args}`;
-  for (const args of ['--wait', '--cwd $PWD', '--cwd "$PWD"', `--cwd ${b.dir}/\`echo\``, '--cwd ~/repo', `--cwd ./${path.basename(b.dir)}`, '--cwd']) {
-    const o = run('review', { cwd: b.dir, tool_input: { command: cmd(args) } }).out;
-    assert.equal(o && o.hookSpecificOutput.permissionDecision, 'deny', args);
-    assert.match(o.hookSpecificOutput.permissionDecisionReason, /explicit absolute --cwd/);
-  }
-  assert.equal(verdict(`bash -c "node /x/codex-companion.mjs adversarial-review --cwd ${b.dir}"`, b.dir), 'deny');
-  // a repository without a task file: no opinion once the target is explicit
-  const plain = mkRepo();
-  assert.equal(verdict(cmd(`--cwd ${plain.dir}`)), 'allow');
-  // no task anywhere and no --cwd: zero behaviour change
-  for (const args of ['--wait', '--cwd $PWD', '--cwd']) assert.equal(verdict(cmd(args), plain.dir), 'allow', args);
-  assert.equal(verdict(`bash -c "node /x/codex-companion.mjs adversarial-review"`, plain.dir), 'allow');
-  assert.equal(verdict(cmd('--wait'), os.tmpdir()), 'allow');
+test('verify: not passed, passed, HEAD moved, task edited, dirty tree', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: '**', check: 'true' });
+  assert.equal(verify(dir).code, 1);
+  assert.match(verify(dir).err, /have not passed on HEAD/);
+  assert.equal(stop(dir).out, null);
+  const ok = verify(dir);
+  assert.equal(ok.code, 0);
+  assert.equal(ok.out, `passed ${sh(dir, 'git rev-parse HEAD')}`);
+  commitFile(dir, 'more.txt');
+  assert.equal(verify(dir).code, 1);
+  assert.equal(stop(dir).out, null);
+  assert.equal(verify(dir).code, 0);
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'unchecked\n');
+  assert.match(verify(dir).err, /uncommitted changes/);
+  sh(dir, 'git checkout a.txt');
+  assert.equal(verify(dir).code, 0);
+  task(dir, { base, allowed: '**', check: 'true # edited' });
+  assert.equal(verify(dir).code, 1);
 });
 
-test('review: a dirty tree after passed is denied', () => {
-  const b = mkRepo();
-  task(b.dir, { base: b.base, allowed: 'a.txt', check: 'true' });
-  assert.equal(stop(b.dir).out, null);
-  assert.equal(run('review', reviewCmd(b.dir)).out, null);
-  fs.writeFileSync(path.join(b.dir, 'a.txt'), 'unchecked\n');
-  const o = run('review', reviewCmd(b.dir)).out;
-  assert.equal(o.hookSpecificOutput.permissionDecision, 'deny');
-  assert.match(o.hookSpecificOutput.permissionDecisionReason, /uncommitted changes/);
+test('verify: a directory that is not a repository exits 1', () => {
+  assert.equal(verify(os.tmpdir()).code, 1);
 });
 
-test('review: expansions the hook cannot see are denied only when the target repo has a task', () => {
-  const b = mkRepo();
-  task(b.dir, { base: b.base, allowed: 'a.txt', check: 'true' });
-  assert.equal(stop(b.dir).out, null);
-  const plain = mkRepo();
-  const cmd = (args) => `node /x/codex-companion.mjs adversarial-review ${args}`;
-  for (const extra of ['$EXTRA', '`echo x`', '*.md', 'a?b', '[ab]']) {
-    assert.equal(verdict(cmd(`--cwd ${b.dir} ${extra}`)), 'deny', extra);
-    assert.equal(verdict(cmd(`--cwd ${plain.dir} ${extra}`)), 'allow', extra);
-  }
-  // quoted or escaped characters are text: allowed with a passed state
-  assert.equal(verdict(cmd(`--cwd ${b.dir} "costs $5 for *"`)), 'allow');
-  assert.equal(verdict(cmd(`--cwd ${b.dir} 'a $b' \\$c`)), 'allow');
-  assert.equal(verdict(cmd(`--cwd ${b.dir} --wait`)), 'allow');
+test('stop: an unreadable index is a gate failure, never passed', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: 'a.txt', check: 'true' });
+  const r = withBrokenIndex(dir, () => stop(dir));
+  assert.equal(r.out.decision, 'block');
+  assert.match(r.out.reason, /could not inspect the repository: git (status|ls-files)/);
+  assert.notEqual(gate(dir).status, 'passed');
 });
 
-test('review: shell metacharacters, bad --cwd and unreadable forms fail closed', () => {
-  const b = mkRepo();
-  task(b.dir, { base: b.base, allowed: 'a.txt', check: 'true' });
-  assert.equal(stop(b.dir).out, null);
-  const plain = mkRepo();
-  const cmd = (args) => `node /x/codex-companion.mjs adversarial-review ${args}`;
-  // (a) metacharacters: not a literal cwd, so rule 2 applies to the hook's repository
-  for (const c of [cmd(`--cwd '${plain.dir}/{a,b}'`), cmd(`--cwd $(echo ${plain.dir})`), cmd(`--cwd '${plain.dir};x'`)]) {
-    assert.equal(verdict(c, b.dir), 'deny', c);
-    assert.equal(verdict(c, plain.dir), 'allow', c);
-  }
-  // metacharacters around a literal cwd still parse cleanly
-  assert.equal(verdict(`(${cmd(`--cwd ${plain.dir}`)})`, b.dir), 'allow');
-  assert.equal(verdict(cmd(`--cwd ${b.dir} > /dev/null`), plain.dir), 'allow');
-  // (b) a literal absolute --cwd that is missing or not a repository
-  assert.equal(verdict(cmd(`--cwd ${plain.dir}/nope`), plain.dir), 'deny');
-  assert.equal(verdict(cmd(`--cwd ${os.tmpdir()}`), plain.dir), 'deny');
-  // (c) hidden spellings of the companion or the subcommand
-  for (const c of ['node /x/codex-comp""anion.mjs adversarial-review', 'node /x/codex-companion.mjs adversarial-rev\\iew', 'sh -c "node /x/codex-companion.mjs adv\\"ersarial-review"', 'node /x/codex-companion.mjs $SUB review']) {
-    assert.equal(verdict(c, b.dir), 'deny', c);
-    assert.equal(verdict(c, plain.dir), 'allow', c);
-  }
+test('verify: an unreadable index exits 1 even after a pass', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: 'a.txt', check: 'true' });
+  assert.equal(stop(dir).out, null);
+  assert.equal(verify(dir).code, 0);
+  const r = withBrokenIndex(dir, () => verify(dir));
+  assert.equal(r.code, 1);
+  assert.match(r.err, /could not inspect the repository: git status/);
+});
+
+test('a check that rewrites the task file is not passed', () => {
+  const { dir, base } = mkRepo();
+  const tf = path.join(gdir(dir), 'task');
+  task(dir, { base, allowed: 'a.txt', check: `echo '# tampered' >> '${tf}'` });
+  const r = stop(dir);
+  assert.equal(r.out.decision, 'block');
+  assert.match(r.out.reason, /task file changed/);
+  assert.notEqual(gate(dir).status, 'passed');
 });

@@ -37,7 +37,7 @@ Lean Agents es un plugin de Claude Code que abarata el desarrollo con agentes si
 - **Contratos escritos: cada tarea delegada dice qué significa terminada.** Un contrato tiene ocho campos: objetivo, fuera de alcance, invariantes, SHA base, archivos permitidos, criterios de aceptación cada uno con su comando de prueba, qué leer y qué no cargar, y qué devolver. El constructor responde con un informe de cierre (DONE, BLOCKED o NEEDS_CONTEXT, SHA final, la salida de la prueba que lo demuestra, archivos tocados y dudas). Un contrato bien especificado es lo que permite que un modelo más barato haga el trabajo.
 - **Revisión según el riesgo: quien revisa no ha construido.** Codex revisa contra el contrato y el diff, nunca contra la conversación del constructor. Lo rutinario se revisa una vez por lote, lo crítico una vez por tarea con el modelo más fuerte de Codex, y los pasos irreversibles llevan Codex más un revisor Opus. Sin Codex, la revisión pasa al revisor de Superpowers; nunca se salta.
 - **Contexto por capas y cuidado de la caché: cargar solo lo que la tarea necesita.** Normas globales, después el `AGENTS.md` del proyecto, después el contrato, y después referencias leídas por rangos y citadas como `ruta:línea`. El modelo se elige al empezar la sesión y nunca se cambia a mitad, y el contexto nunca se corta por tamaño, solo en fronteras entre tareas independientes, para que la caché de prompts siga funcionando.
-- **Una puerta mecánica: comprobaciones que no dependen del modelo.** Cuando una tarea la activa, un hook no deja cerrar al constructor hasta que sus cambios quedan dentro de los archivos permitidos, todo está confirmado en commit y pasa el comando de comprobación del propio proyecto, y deniega la revisión de Codex hasta entonces. Reutiliza el comando de comprobación que el proyecto ya tiene y no añade herramientas nuevas. Las excepciones, sin rodeos: el primer cierre fallido se bloquea; el segundo deja parar al constructor con `blocked` y la tarea pasa a un rescate, lanzado como el constructor con Opus para que cierre por la misma puerta; un error interno deja la puerta abierta; y la aprobación se lee del estado de la puerta, nunca se deduce de que el constructor se detenga.
+- **Una puerta mecánica: comprobaciones que no dependen del modelo.** Cuando una tarea la activa, un hook no deja cerrar al constructor hasta que sus cambios quedan dentro de los archivos permitidos, todo está confirmado en commit y pasa el comando de comprobación del propio proyecto. Antes de la revisión de Codex, el coordinador ejecuta `gate.mjs verify`, un comando simple que sale con 0 solo si las comprobaciones pasaron sobre el HEAD actual con el árbol limpio; ese paso es una comprobación mecánica que ejecuta el coordinador, no algo que un hook fuerce. Reutiliza el comando de comprobación que el proyecto ya tiene y no añade herramientas nuevas. Las excepciones, sin rodeos: el primer cierre fallido se bloquea; el segundo deja parar al constructor con `blocked` y la tarea pasa a un rescate, lanzado como el constructor con Opus para que cierre por la misma puerta; un error interno deja la puerta abierta; y la aprobación se lee del estado de la puerta, nunca se deduce de que el constructor se detenga.
 
 Lean Agents se apoya en dos proyectos: [Superpowers](https://github.com/obra/superpowers), cuyo desarrollo con subagentes aporta el ciclo plan → tarea → revisión, y el [plugin de Codex para Claude Code](https://github.com/openai/codex-plugin-cc), que aporta la revisión adversarial. Lo que cambia es quién hace cada paso de ese ciclo y cuánto cuesta cada paso.
 
@@ -104,7 +104,7 @@ El modelo se elige al empezar la sesión. Cambiar de modelo a mitad de conversac
 | `explorer` | Haiku | Solo cuando encontrar algo exige varias búsquedas o lecturas | Su modelo y su lista de herramientas de solo lectura |
 | `builder` | Sonnet | Toda implementación delegada, incluidas las delicadas | Su modelo, que no puede lanzar agentes y la puerta cuando hay archivo de tarea |
 | Rescate | Opus | Tras un BLOCKED o dos fallos en un criterio | Pauta de la skill y la puerta, porque se lanza como el constructor |
-| Revisor | Codex | Cada cambio, con la profundidad que pida su riesgo | Pauta de la skill, una regla de permiso para el comando de revisión y la puerta, que deniega la revisión hasta que pasen las comprobaciones |
+| Revisor | Codex | Cada cambio, con la profundidad que pida su riesgo | Pauta de la skill, una regla de permiso para el comando de revisión y `gate.mjs verify`, que el coordinador ejecuta antes |
 | Modelo de gama alta | — | Solo si la persona lo pide | Pauta de la skill |
 
 ### Política de revisión
@@ -208,7 +208,7 @@ Algunas reglas las garantiza Claude Code; otras son instrucciones que el modelo 
 | La lista de herramientas de solo lectura del explorador | La profundidad de revisión según el riesgo |
 | Que el constructor no pueda lanzar agentes | Los límites de espera y el filtrado de salidas |
 | Que el comando de revisión se ejecute sin preguntar solo si lo permites | Las mismas reglas de alcance y de dos fallos cuando no hay archivo de tarea |
-| Con archivo de tarea: archivos permitidos, estado de commit y la comprobación antes de que un constructor cierre (primer fallo bloqueado, segundo a rescate; los errores internos la dejan abierta), y la revisión de Codex solo cuando pasan las comprobaciones | |
+| Con archivo de tarea: archivos permitidos, estado de commit y la comprobación antes de que un constructor cierre (primer fallo bloqueado, segundo a rescate; los errores internos la dejan abierta) | La revisión de Codex solo cuando pasan las comprobaciones: el coordinador ejecuta antes `gate.mjs verify`; ningún hook lo impone |
 
 ## Repositorio
 
@@ -222,7 +222,7 @@ skills/lean-agents/
   references/
     agents-md-template.md  normas compartidas por Claude Code y Codex
 hooks/
-  hooks.json               registra la puerta en SubagentStop y PreToolUse
+  hooks.json               registra la puerta en SubagentStop
 scripts/
   gate.mjs                 la puerta mecánica
 tests/
@@ -278,7 +278,7 @@ Solo a través del archivo de normas compartido que añadas y de los dos agentes
 - Las revisiones de Codex gastan cuota de Codex; usar a menudo su modelo más fuerte en muchas tareas críticas puede agotar un plan ChatGPT Plus.
 - La puerta es opcional por tarea y vale lo que valga el comando de comprobación del proyecto: si la comprobación es débil, pasarla demuestra poco. Rechaza un archivo de tarea que git tenga bajo seguimiento, pero quien tenga acceso de escritura al sistema de archivos local queda fuera de su modelo de amenazas.
 - El comando de revisión depende de la ruta y las opciones del script del plugin de Codex, que pueden cambiar entre versiones.
-- Una revisión lanzada con `cd otro && …` y sin `--cwd` se comprueba contra el directorio de la sesión, no contra `otro`; pasa `--cwd` de forma explícita.
+- Nada impide que un coordinador lance la revisión de Codex sin ejecutar antes `gate.mjs verify`: ese orden es una comprobación que ejecuta el coordinador, no una regla impuesta. La revisión solo gasta cuota, así que no es una frontera de seguridad.
 
 ## Licencia
 

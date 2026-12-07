@@ -68,7 +68,7 @@ EOF
 - An internal gate error fails open: the builder may stop, with a note on stderr.
 - Approval is read from the gate state, never inferred from the builder stopping: the coordinator confirms `status: passed` in `gate.json` on the SHA the builder reported.
 - The gate first records HEAD, then checks against that commit, in order: scope (changes from the base to that commit, plus untracked files, stay inside the allowed files; renames count both source and destination), everything committed, and then the check command, which runs only if the first two pass. The check must exit 0 and finish within `timeout` (clamped to 1-840 s; descendants are killed with it). The gate writes `passed` for that commit only if HEAD, the task file and a clean tree still match it afterwards.
-- In a repository with a task file, the Codex review command is denied unless it names its repository with an explicit absolute `--cwd` (or `-C`) written without unquoted `$`, backticks or globs; a repository without one sees no change. In addition, for a repository with a task file, until `gate.json` says `passed` on the current HEAD with a clean tree. The target is read with the companion's own argument rules.
+- Before the Codex review the coordinator runs `node "<plugin>/scripts/gate.mjs" verify /abs/repo`. It exits 0 and prints `passed <sha>` only if `gate.json` says `passed` on the current HEAD for this task file and the tree is verifiably clean (a failed git query counts as not clean); with no task file it exits 0 with `no task`; otherwise it exits 1 with a one-line reason (2 for a relative or missing path). It is a plain command the coordinator runs, not a hook: nothing forces the order.
 - Provenance: the task file lives in the git dir, which a clone or checkout cannot populate; a folder with the same name in the working tree is ignored. Anyone with write access to the local filesystem is outside the threat model.
 - Without a task file the gate does nothing.
 
@@ -77,12 +77,13 @@ EOF
 Codex replaces Superpowers' per-task and final reviewers and covers both spec compliance and code quality. Run its adversarial review against the contract and the diff, with the repository root as working directory so it reads the project's `AGENTS.md`:
 
 ```
+node "<plugin>/scripts/gate.mjs" verify /absolute/path/to/repo && \
 node <codex-plugin>/scripts/codex-companion.mjs adversarial-review --wait \
   --cwd /absolute/path/to/repo --base <BASE> --model <model> \
   "Contract: <path to brief or plan>. Review compliance (every requirement, nothing out of scope, nothing missing) and quality (defects, tests that really test, security, maintainability)."
 ```
 
-The slash command `/codex:adversarial-review` cannot be invoked by the model, so the coordinator calls the companion script directly. Write `--cwd` as a literal absolute path (not `$PWD`, `~` or a relative path) so the gate can check the right repository; each continued line ends in a single backslash. Pre-approve it with a permission rule such as `Bash(node *codex-companion.mjs adversarial-review *)`.
+The slash command `/codex:adversarial-review` cannot be invoked by the model, so the coordinator calls the companion script directly. Use the same absolute path for `verify` and `--cwd`; each continued line ends in a single backslash. If `verify` exits non-zero, do not launch the review. Pre-approve it with a permission rule such as `Bash(node *codex-companion.mjs adversarial-review *)`.
 
 | Change | Review |
 |---|---|
@@ -103,4 +104,4 @@ A `needs-attention` verdict is fixed or escalated before closing. The reviewer r
 
 ## What is effective and what is guidance
 
-Effective (enforced by Claude Code): each agent's model, the explorer's read-only tools, the builder's inability to spawn agents. Also enforced, only when the gate's task file is present: allowed files, the first failed close blocked and the second handed to rescue, and review after the checks pass (the gate fails open on internal errors). Guidance (followed by the model): the same three rules without a task file, waits, when to explore. Measure in real work, not synthetic benchmarks: compare quota usage per completed task before and after.
+Effective (enforced by Claude Code): each agent's model, the explorer's read-only tools, the builder's inability to spawn agents. Also enforced, only when the gate's task file is present: allowed files, the first failed close blocked and the second handed to rescue, (the gate fails open on internal errors). Guidance (followed by the model, with a mechanical check the coordinator runs): review only after the checks pass, via `gate.mjs verify`; no hook forces it. Guidance: the same three rules without a task file, waits, when to explore. Measure in real work, not synthetic benchmarks: compare quota usage per completed task before and after.

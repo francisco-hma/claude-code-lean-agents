@@ -37,7 +37,7 @@ Lean Agents is a Claude Code plugin that makes agentic development cheaper witho
 - **Written contracts: every delegated task says what done means.** A contract has eight fields: goal, out of scope, invariants, base SHA, allowed files, acceptance criteria each with a test command, what to read and what not to load, and what to return. The builder answers with a closing report (DONE, BLOCKED or NEEDS_CONTEXT, final SHA, the test output that proves it, files touched, doubts). A well-specified contract is what lets a cheaper model do the work.
 - **Review scaled to risk: whoever reviews did not build.** Codex reviews against the contract and the diff, never against the builder's conversation. Routine work is reviewed once per batch, critical work once per task with Codex's strongest model, and irreversible steps get Codex plus an Opus reviewer. Without Codex, review falls back to Superpowers' reviewer; it is never skipped.
 - **Context in layers and cache discipline: load only what the task needs.** Global rules, then the project's `AGENTS.md`, then the contract, then references read by range and cited as `path:line`. The model is chosen when a session starts and never switched midway, and context is never cut by size, only at independent task boundaries, so the prompt cache keeps working.
-- **A mechanical gate: checks that do not depend on the model.** When a task opts in, a hook refuses to let the builder close until its changes stay inside the allowed files, everything is committed and the project's own check command passes, and it denies the Codex review until they have. It reuses the check command the project already has and adds no new tools. The exceptions, plainly: the first failed close is blocked; the second lets the builder stop with `blocked` and the task goes to a rescue, dispatched as the builder on Opus so it closes through the same gate; an internal gate error fails open; and approval is read from the gate state, never inferred from the builder stopping.
+- **A mechanical gate: checks that do not depend on the model.** When a task opts in, a hook refuses to let the builder close until its changes stay inside the allowed files, everything is committed and the project's own check command passes. Before the Codex review, the coordinator runs `gate.mjs verify`, a plain command that exits 0 only if the checks passed on the current HEAD with a clean tree; that step is a mechanical check the coordinator runs, not something a hook forces. It reuses the check command the project already has and adds no new tools. The exceptions, plainly: the first failed close is blocked; the second lets the builder stop with `blocked` and the task goes to a rescue, dispatched as the builder on Opus so it closes through the same gate; an internal gate error fails open; and approval is read from the gate state, never inferred from the builder stopping.
 
 Lean Agents builds on two projects: [Superpowers](https://github.com/obra/superpowers), whose subagent-driven development provides the plan → task → review loop, and the [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc), which provides the adversarial review. It changes who does each step of that loop, and how much each step costs.
 
@@ -104,7 +104,7 @@ The model is chosen when the session starts. Switching models mid-conversation d
 | `explorer` | Haiku | Only when finding something takes several searches or reads | Its model and read-only tool list |
 | `builder` | Sonnet | Every delegated implementation, delicate ones included | Its model, it cannot spawn agents, and the gate when a task file is present |
 | Rescue | Opus | After BLOCKED or two failures on one criterion | Guidance in the skill, and the gate, since it runs as the builder |
-| Reviewer | Codex | Every change, at the depth its risk needs | Guidance in the skill, a permission rule for the review command, and the gate, which denies the review until the checks pass |
+| Reviewer | Codex | Every change, at the depth its risk needs | Guidance in the skill, a permission rule for the review command, and `gate.mjs verify`, which the coordinator runs before it |
 | Top-tier model | — | Only when the person asks | Guidance in the skill |
 
 ### Review policy
@@ -208,7 +208,7 @@ Some rules are guaranteed by Claude Code itself; others are instructions the mod
 | The explorer's read-only tool list | Review depth by risk tier |
 | The builder cannot spawn agents | Waiting limits and output filtering |
 | The review command runs without a prompt only if you allow it | The same scope and two-failure rules when there is no task file |
-| With a task file: allowed files, commit state and the check before a builder closes (first failure blocked, second to rescue; internal errors fail open), and Codex review only after the checks pass | |
+| With a task file: allowed files, commit state and the check before a builder closes (first failure blocked, second to rescue; internal errors fail open) | Codex review only after the checks pass: the coordinator runs `gate.mjs verify` first; no hook enforces it |
 
 ## Repository
 
@@ -222,7 +222,7 @@ skills/lean-agents/
   references/
     agents-md-template.md  shared rules for Claude Code and Codex
 hooks/
-  hooks.json               registers the gate on SubagentStop and PreToolUse
+  hooks.json               registers the gate on SubagentStop
 scripts/
   gate.mjs                 the mechanical gate
 tests/
@@ -278,7 +278,7 @@ Only through the shared rules file you add and the two agents it installs. The s
 - Codex reviews spend Codex quota; frequent use of the strongest model on many critical tasks can exhaust a ChatGPT Plus plan.
 - The gate is opt-in per task and only as good as the project's own check command: if the check is weak, passing it proves little. It refuses a task file tracked by git, but anyone with write access to the local filesystem is outside its threat model.
 - The review command depends on the Codex plugin's script path and flags, which can change between versions.
-- A review launched with `cd other && …` and no `--cwd` is checked against the session's directory, not `other`, so pass `--cwd` explicitly.
+- Nothing stops a coordinator from launching the Codex review without running `gate.mjs verify` first: that order is a check the coordinator runs, not an enforced rule. The review only spends quota, so it is not a security boundary.
 
 ## License
 
