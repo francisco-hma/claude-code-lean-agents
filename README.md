@@ -33,7 +33,7 @@
 
 Lean Agents is a Claude Code plugin that makes agentic development cheaper without making it sloppier. It does not add a router, a proxy or a server. It adds rules, two agents and a shared rules file, so that each kind of work runs on the cheapest model that does it well and every change is checked by someone who did not write it. It has four mechanisms:
 
-- **One model per role: pay for the strongest model only where mistakes are expensive.** Opus writes plans and contracts and makes the hard calls. Sonnet builds, and can coordinate plans that are already approved. Haiku looks things up. Codex reviews, on its own quota. Opus builds only as a *rescue*, after a builder reports BLOCKED or fails the same criterion *f* times (*f* = 2).
+- **One model per role: pay for the strongest model only where mistakes are expensive.** Opus writes plans and contracts and makes the hard calls. Sonnet builds, and can coordinate plans that are already approved. Haiku looks things up. Codex reviews, on its own quota. Opus builds only as a *rescue*, after a builder reports BLOCKED or fails the same criterion twice.
 - **Written contracts: every delegated task says what done means.** A contract has eight fields: goal, out of scope, invariants, base SHA, allowed files, acceptance criteria each with a test command, what to read and what not to load, and what to return. The builder answers with a closing report (DONE, BLOCKED or NEEDS_CONTEXT, final SHA, the test output that proves it, files touched, doubts). A well-specified contract is what lets a cheaper model do the work.
 - **Review scaled to risk: whoever reviews did not build.** Codex reviews against the contract and the diff, never against the builder's conversation. Routine work is reviewed once per batch, critical work once per task with Codex's strongest model, and irreversible steps get Codex plus an Opus reviewer. Without Codex, review falls back to Superpowers' reviewer; it is never skipped.
 - **Context in layers and cache discipline: load only what the task needs.** Global rules, then the project's `AGENTS.md`, then the contract, then references read by range and cited as `path:line`. The model is chosen when a session starts and never switched midway, and context is never cut by size, only at independent task boundaries, so the prompt cache keeps working.
@@ -250,7 +250,7 @@ It is not designed to: quality comes from the contract and the review. A builder
 A fixed rule per role is predictable, costs no extra model call, and keeps each session on one model, which keeps the prompt cache warm. The decision that matters is made once, when the session starts: plan with Opus, execute with Sonnet.
 
 **Why not build with Haiku?**
-Building is test-and-fix loops over real code, where a cheaper model that fails more often costs more in retries and reviews than it saves. Haiku is used where its work is cheap to check: finding files and lines.
+Building is test-and-fix loops over real code, where a cheaper model that fails more often is likely to cost more in retries and reviews than it saves. Haiku is used where its work is cheap to check: finding files and lines.
 
 **Do I need Codex?**
 No. Without it, review falls back to Superpowers' reviewer. With it, review moves to a separate quota, and a different model family reviews the work.
@@ -267,19 +267,6 @@ Only through the shared rules file you add and the two agents it installs. The s
 - Most rules are guidance, not enforcement: a coordinator can still dispatch a builder on Opus or skip the explorer. Check the [enforced vs guidance](#what-is-enforced-and-what-is-guidance) table.
 - Codex reviews spend Codex quota; frequent use of the strongest model on many critical tasks can exhaust a ChatGPT Plus plan.
 - The review command depends on the Codex plugin's script path and flags, which can change between versions.
-
-## Citing
-
-If you use Lean Agents in a write-up, please cite the repository:
-
-```bibtex
-@misc{leanagents2026,
-  author = {francisco-hma},
-  title  = {Lean Agents: make your Claude Code quota last longer},
-  year   = {2026},
-  url    = {https://github.com/francisco-hma/claude-code-lean-agents}
-}
-```
 
 ## License
 

@@ -33,7 +33,7 @@
 
 Lean Agents es un plugin de Claude Code que abarata el desarrollo con agentes sin hacerlo más descuidado. No añade un router, un proxy ni un servidor. Añade reglas, dos agentes y un archivo de normas compartido, para que cada tipo de trabajo vaya al modelo más barato que lo hace bien y cada cambio lo revise alguien que no lo ha escrito. Tiene cuatro mecanismos:
 
-- **Un modelo por papel: pagar el modelo más fuerte solo donde los errores son caros.** Opus escribe planes y contratos y toma las decisiones difíciles. Sonnet construye, y puede coordinar planes ya aprobados. Haiku busca. Codex revisa, con su propia cuota. Opus solo construye como *rescate*, cuando un constructor devuelve BLOCKED o falla *f* veces el mismo criterio (*f* = 2).
+- **Un modelo por papel: pagar el modelo más fuerte solo donde los errores son caros.** Opus escribe planes y contratos y toma las decisiones difíciles. Sonnet construye, y puede coordinar planes ya aprobados. Haiku busca. Codex revisa, con su propia cuota. Opus solo construye como *rescate*, cuando un constructor devuelve BLOCKED o falla dos veces el mismo criterio.
 - **Contratos escritos: cada tarea delegada dice qué significa terminada.** Un contrato tiene ocho campos: objetivo, fuera de alcance, invariantes, SHA base, archivos permitidos, criterios de aceptación cada uno con su comando de prueba, qué leer y qué no cargar, y qué devolver. El constructor responde con un informe de cierre (DONE, BLOCKED o NEEDS_CONTEXT, SHA final, la salida de la prueba que lo demuestra, archivos tocados y dudas). Un contrato bien especificado es lo que permite que un modelo más barato haga el trabajo.
 - **Revisión según el riesgo: quien revisa no ha construido.** Codex revisa contra el contrato y el diff, nunca contra la conversación del constructor. Lo rutinario se revisa una vez por lote, lo crítico una vez por tarea con el modelo más fuerte de Codex, y los pasos irreversibles llevan Codex más un revisor Opus. Sin Codex, la revisión pasa al revisor de Superpowers; nunca se salta.
 - **Contexto por capas y cuidado de la caché: cargar solo lo que la tarea necesita.** Normas globales, después el `AGENTS.md` del proyecto, después el contrato, y después referencias leídas por rangos y citadas como `ruta:línea`. El modelo se elige al empezar la sesión y nunca se cambia a mitad, y el contexto nunca se corta por tamaño, solo en fronteras entre tareas independientes, para que la caché de prompts siga funcionando.
@@ -250,7 +250,7 @@ No está pensado para eso: la calidad sale del contrato y de la revisión. Un co
 Una regla fija por papel es predecible, no gasta una llamada extra a un modelo y mantiene cada sesión en un solo modelo, lo que conserva la caché de prompts. La decisión importante se toma una vez, al empezar la sesión: planificar con Opus, ejecutar con Sonnet.
 
 **¿Por qué no construir con Haiku?**
-Construir son ciclos de prueba y arreglo sobre código real, donde un modelo más barato que falla más a menudo cuesta más en reintentos y revisiones de lo que ahorra. Haiku se usa donde su trabajo es fácil de comprobar: encontrar archivos y líneas.
+Construir son ciclos de prueba y arreglo sobre código real, donde un modelo más barato que falla más a menudo probablemente cuesta más en reintentos y revisiones de lo que ahorra. Haiku se usa donde su trabajo es fácil de comprobar: encontrar archivos y líneas.
 
 **¿Necesito Codex?**
 No. Sin él, la revisión pasa al revisor de Superpowers. Con él, la revisión gasta de otra cuota y la hace otra familia de modelos.
@@ -267,19 +267,6 @@ Solo a través del archivo de normas compartido que añadas y de los dos agentes
 - La mayoría de las reglas son pautas, no imposiciones: un coordinador todavía puede lanzar un constructor con Opus o saltarse el explorador. Mira la tabla de [qué se impone y qué es pauta](#qué-se-impone-y-qué-es-pauta).
 - Las revisiones de Codex gastan cuota de Codex; usar a menudo su modelo más fuerte en muchas tareas críticas puede agotar un plan ChatGPT Plus.
 - El comando de revisión depende de la ruta y las opciones del script del plugin de Codex, que pueden cambiar entre versiones.
-
-## Cómo citarlo
-
-Si usas Lean Agents en un texto, cita el repositorio:
-
-```bibtex
-@misc{leanagents2026,
-  author = {francisco-hma},
-  title  = {Lean Agents: make your Claude Code quota last longer},
-  year   = {2026},
-  url    = {https://github.com/francisco-hma/claude-code-lean-agents}
-}
-```
 
 ## Licencia
 
