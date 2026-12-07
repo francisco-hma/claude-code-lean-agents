@@ -340,3 +340,55 @@ test('a check that rewrites the task file is not passed', () => {
   assert.match(r.out.reason, /task file changed/);
   assert.notEqual(gate(dir).status, 'passed');
 });
+
+test('verify: unreadable task file fails closed (exit 1), absent file stays no task', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: '**', check: 'true' });
+  const f = path.join(gdir(dir), 'task');
+  fs.chmodSync(f, 0);
+  try {
+    const r = verify(dir);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /could not read the task file/);
+  } finally { fs.chmodSync(f, 0o644); }
+});
+
+// Injection: a `git` shim on PATH that answers `--git-path` with a path whose parent does not exist,
+// so gateDir's realpath throws; every other git call is passed through to the real git.
+test('verify: git-dir resolution failure fails closed (exit 1), stop still fails open', () => {
+  const { dir } = mkRepo();
+  const realGit = sh(dir, 'command -v git');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-shim-'));
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *--git-path*) echo /nonexistent-dir-xyz/a/lean-agents; exit 0;; esac\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+  const v = spawnSync('node', [GATE, 'verify', dir], { encoding: 'utf8', env });
+  assert.equal(v.status, 1);
+  assert.match(v.stderr, /verify failed/);
+  const s = spawnSync('node', [GATE, 'stop'], { input: JSON.stringify({ cwd: dir }), encoding: 'utf8', env });
+  assert.equal(s.status, 0);
+});
+
+test('done: retires the task, keeps state and logs; next stop is silent without running a check', () => {
+  const { dir, base } = mkRepo();
+  const marker = path.join(dir, '..', `gate-marker-${path.basename(dir)}`);
+  task(dir, { base, allowed: '**', check: `touch ${marker}` });
+  assert.equal(stop(dir).out, null);
+  assert.equal(fs.existsSync(marker), true);
+  fs.rmSync(marker);
+  const r = spawnSync('node', [GATE, 'done', dir], { encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /task retired: task\.done-/);
+  const files = fs.readdirSync(gdir(dir));
+  assert.equal(files.includes('task'), false);
+  assert.equal(files.some((f) => f.startsWith('task.done-')), true);
+  assert.equal(files.includes('gate.json'), true);
+  assert.equal(files.includes('gate-log.csv'), true);
+  const s = stop(dir);
+  assert.equal(s.code, 0);
+  assert.equal(s.out, null);
+  assert.equal(fs.existsSync(marker), false);
+  assert.equal(verify(dir).out, 'no task');
+  const again = spawnSync('node', [GATE, 'done', dir], { encoding: 'utf8' });
+  assert.equal(again.status, 0);
+  assert.equal(spawnSync('node', [GATE, 'done'], { encoding: 'utf8' }).status, 2);
+});

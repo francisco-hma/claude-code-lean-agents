@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// lean-agents mechanical gate. Modes: `stop` (SubagentStop hook), `verify <abs repo>` (plain CLI the coordinator runs before a Codex review).
+// lean-agents mechanical gate. Modes: `stop` (SubagentStop hook), `verify <abs repo>` (plain CLI the coordinator runs before a Codex review), `done <abs repo>` (retires the task file).
 // State lives in the repository's git dir (`git rev-parse --git-path lean-agents`), never in the working tree,
 // so a clone or checkout cannot supply it. Opt-in per task: without the task file `stop` is silent and `verify` says `no task`.
-// `stop` fails open on internal errors; a failed git query is never read as a clean tree.
+// `stop` fails open on internal errors; `verify` and `done` fail closed (exit 1) on anything but a confirmed absent task file; a failed git query is never read as a clean tree.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -236,8 +236,11 @@ export function verify(repoPath) {
   if (!root) return { code: 1, msg: `${clip(repoPath, 300)} is not inside a git repository` };
   const dir = gateDir(root);
   if (!dir) return { code: 1, msg: 'could not inspect the repository: git rev-parse --git-path' };
-  const raw = readText(path.join(dir, 'task'));
-  if (raw === null) return { code: 0, msg: 'no task' };
+  let raw;
+  try { raw = fs.readFileSync(path.join(dir, 'task'), 'utf8'); } catch (e) {
+    if (e && e.code === 'ENOENT') return { code: 0, msg: 'no task' };
+    return { code: 1, msg: `could not read the task file: ${clip(String(e && e.message), 200)}` };
+  }
   const head = git(root, ['rev-parse', '--verify', '-q', 'HEAD']);
   if (!head) return { code: 1, msg: 'could not inspect the repository: git rev-parse HEAD' };
   const state = readState(path.join(dir, 'gate.json'));
@@ -250,15 +253,37 @@ export function verify(repoPath) {
   return { code: 0, msg: `passed ${head}` };
 }
 
+// `done <absolute repo path>`: retires the active task file (renamed aside, state and logs kept) so the next task in this worktree starts ungated.
+export function done(repoPath) {
+  if (!repoPath || !path.isAbsolute(repoPath) || !fs.existsSync(repoPath)) {
+    return { code: 2, msg: 'usage: gate.mjs done <absolute path of an existing repository>' };
+  }
+  const root = repoRoot(repoPath);
+  if (!root) return { code: 1, msg: `${clip(repoPath, 300)} is not inside a git repository` };
+  const dir = gateDir(root);
+  if (!dir) return { code: 1, msg: 'could not inspect the repository: git rev-parse --git-path' };
+  const file = path.join(dir, 'task');
+  const aside = path.join(dir, `task.done-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  try { fs.renameSync(file, aside); } catch (e) {
+    if (e && e.code === 'ENOENT') return { code: 0, msg: 'no task' };
+    return { code: 1, msg: `could not retire the task file: ${clip(String(e && e.message), 200)}` };
+  }
+  return { code: 0, msg: `task retired: ${path.basename(aside)}` };
+}
+
 async function main() {
-  try {
-    const mode = process.argv[2];
-    if (mode === 'verify') {
-      const r = verify(process.argv[3]);
-      (r.code === 0 ? process.stdout : process.stderr).write(r.msg + '\n');
-      process.exitCode = r.code;
-      return;
+  const mode = process.argv[2];
+  if (mode === 'verify' || mode === 'done') {
+    // Plain CLIs: fail closed, any unexpected exception is exit 1.
+    let r;
+    try { r = (mode === 'verify' ? verify : done)(process.argv[3]); } catch (e) {
+      r = { code: 1, msg: `${mode} failed: ${clip(String(e && e.message), 200)}` };
     }
+    (r.code === 0 ? process.stdout : process.stderr).write(r.msg + '\n');
+    process.exitCode = r.code;
+    return;
+  }
+  try {
     let input = {};
     try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { /* empty stdin */ }
     let res = null;
