@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="Licencia MIT"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.0-informational.svg" alt="Versión 0.1.0"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.2.0-informational.svg" alt="Versión 0.1.0"></a>
   <a href="https://code.claude.com/docs/en/overview"><img src="https://img.shields.io/badge/Claude%20Code-plugin-D97757.svg" alt="Plugin de Claude Code"></a>
   <a href="https://github.com/openai/codex-plugin-cc"><img src="https://img.shields.io/badge/review-Codex-000000.svg" alt="Revisión con Codex"></a>
 </p>
@@ -81,7 +81,7 @@ flowchart LR
 2. **Contrato.** Para cada tarea, el coordinador escribe o completa el contrato. En el desarrollo con subagentes de Superpowers el task brief es el contrato; el coordinador añade lo que le falte: invariantes, archivos permitidos, comandos de prueba y qué no cargar.
 3. **Explorar, solo si hace falta.** Si el coordinador no sabe dónde está algo y encontrarlo exige varias búsquedas, manda al `explorer`. Si conoce el archivo, lee él el rango.
 4. **Construir.** El `builder` implementa exactamente el contrato desde el SHA base. Si hay varios constructores en paralelo, cada uno trabaja en su propio worktree de git.
-5. **Informe.** El constructor devuelve un informe de cierre con el comando que ejecutó y la salida que lo demuestra. Una afirmación sin salida no cuenta.
+5. **Informe.** El constructor devuelve un informe de cierre con el comando que ejecutó y la salida que lo demuestra. Una afirmación sin salida no cuenta. Si el proyecto usa la puerta mecánica (ver [Configuración](#configuración)), el constructor no puede cerrar hasta que pasen su alcance de archivos permitidos, el estado de commit y el comando de comprobación.
 6. **Revisión.** Codex revisa el diff contra el contrato: cumplimiento (cada criterio cumplido, nada fuera de alcance, nada que falte) y calidad (defectos, pruebas que de verdad prueban, seguridad y mantenibilidad). Un veredicto `needs-attention` se corrige o se escala antes de cerrar la tarea.
 7. **Rescate.** Si el constructor devuelve BLOCKED o falla dos veces el mismo criterio, un subagente Opus recibe el contrato, el diff y el error, pero no la trayectoria fallida.
 
@@ -99,9 +99,9 @@ El modelo se elige al empezar la sesión. Cambiar de modelo a mitad de conversac
 | Papel | Modelo | Cuándo | Quién lo impone |
 |---|---|---|---|
 | `explorer` | Haiku | Solo cuando encontrar algo exige varias búsquedas o lecturas | Su modelo y su lista de herramientas de solo lectura |
-| `builder` | Sonnet | Toda implementación delegada, incluidas las delicadas | Su modelo, y que no puede lanzar agentes |
+| `builder` | Sonnet | Toda implementación delegada, incluidas las delicadas | Su modelo, que no puede lanzar agentes y la puerta cuando hay archivo de tarea |
 | Rescate | Opus | Tras un BLOCKED o dos fallos en un criterio | Pauta de la skill |
-| Revisor | Codex | Cada cambio, con la profundidad que pida su riesgo | Pauta de la skill, más una regla de permiso para el comando de revisión |
+| Revisor | Codex | Cada cambio, con la profundidad que pida su riesgo | Pauta de la skill, una regla de permiso para el comando de revisión y la puerta, que deniega la revisión hasta que pasen las comprobaciones |
 | Modelo de gama alta | — | Solo si la persona lo pide | Pauta de la skill |
 
 ### Política de revisión
@@ -181,6 +181,7 @@ Todo es Markdown y ajustes de Claude Code; no hay un archivo de configuración p
 | Modelo y esfuerzo del constructor | Cabecera de `agents/builder.md`: `model`, `effort` | Sonnet, medio |
 | Modelo, esfuerzo y herramientas del explorador | Cabecera de `agents/explorer.md` | Haiku, medio, herramientas de solo lectura |
 | Fallos antes del rescate | Skill y normas compartidas | 2 en el mismo criterio |
+| Puerta mecánica | `.lean-agents/task` en la raíz del repositorio, escrito por el coordinador: `base`, `allowed`, `check` y `timeout` opcional en segundos | Apagada hasta que existe el archivo; timeout 600 |
 | Presupuesto del explorador | `agents/explorer.md` | Para pasados ~100.000 tokens de contexto; traspaso de menos de ~2.000 tokens |
 | Modelo de Codex por nivel | El `--model` que se pasa al comando de revisión | Estándar para lo rutinario, el más fuerte para lo crítico y lo irreversible |
 | Permiso del comando de revisión | `~/.claude/settings.json` | Sin poner hasta que lo añadas |
@@ -200,11 +201,11 @@ Algunas reglas las garantiza Claude Code; otras son instrucciones que el modelo 
 
 | Lo impone Claude Code | Se sigue como pauta |
 |---|---|
-| El modelo y el esfuerzo de cada agente | Qué archivos puede tocar un constructor |
-| La lista de herramientas de solo lectura del explorador | Parar tras dos fallos |
-| Que el constructor no pueda lanzar agentes | Cuándo explorar y cuándo leer directamente |
-| Que el comando de revisión se ejecute sin preguntar solo si lo permites | La profundidad de revisión según el riesgo |
-| | Los límites de espera y el filtrado de salidas |
+| El modelo y el esfuerzo de cada agente | Cuándo explorar y cuándo leer directamente |
+| La lista de herramientas de solo lectura del explorador | La profundidad de revisión según el riesgo |
+| Que el constructor no pueda lanzar agentes | Los límites de espera y el filtrado de salidas |
+| Que el comando de revisión se ejecute sin preguntar solo si lo permites | Las mismas reglas de alcance y de dos fallos cuando no hay archivo de tarea |
+| Con archivo de tarea: archivos permitidos, estado de commit y la comprobación antes de que un constructor cierre, la parada tras dos fallos y la revisión de Codex solo cuando pasan las comprobaciones | |
 
 ## Repositorio
 
@@ -217,6 +218,12 @@ skills/lean-agents/
   SKILL.md                 las reglas
   references/
     agents-md-template.md  normas compartidas por Claude Code y Codex
+hooks/
+  hooks.json               registra la puerta en SubagentStop y PreToolUse
+scripts/
+  gate.mjs                 la puerta mecánica
+tests/
+  gate.test.mjs            pruebas de la puerta
 agents/
   builder.md               Sonnet, implementa un contrato
   explorer.md              Haiku, búsqueda de solo lectura
@@ -266,6 +273,7 @@ Solo a través del archivo de normas compartido que añadas y de los dos agentes
 - La única medición hasta ahora es una comparación antes/después en un solo proyecto (n = 1), con las líneas de código como medida aproximada del trabajo. Ver [`benchmarks/`](benchmarks/README.md#known-limits).
 - La mayoría de las reglas son pautas, no imposiciones: un coordinador todavía puede lanzar un constructor con Opus o saltarse el explorador. Mira la tabla de [qué se impone y qué es pauta](#qué-se-impone-y-qué-es-pauta).
 - Las revisiones de Codex gastan cuota de Codex; usar a menudo su modelo más fuerte en muchas tareas críticas puede agotar un plan ChatGPT Plus.
+- La puerta es opcional por tarea y vale lo que valga el comando de comprobación del proyecto: si la comprobación es débil, pasarla demuestra poco.
 - El comando de revisión depende de la ruta y las opciones del script del plugin de Codex, que pueden cambiar entre versiones.
 
 ## Licencia

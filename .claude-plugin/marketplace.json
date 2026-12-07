@@ -9,7 +9,8 @@
     {
       "name": "lean-agents",
       "source": "./",
-      "description": "Lean agents: one model per role, contracts and independent Codex review."
+      "description": "Lean agents: one model per role, contracts and independent Codex review.",
+      "version": "0.2.0"
     }
   ]
 }

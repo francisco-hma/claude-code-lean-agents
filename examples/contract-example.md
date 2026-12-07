@@ -41,4 +41,13 @@ An illustrative contract in the format the `lean-agents` skill defines. The proj
 - `docs/`: nothing there is needed.
 - `todo/storage.py`: use its public `load_tasks()` without reading the rest.
 
+**Task file.** The coordinator also writes this to `.lean-agents/task` so the mechanical gate can enforce the base, the allowed files and the check:
+
+```
+base: 3f9c2e1
+allowed: todo/cli.py tests/test_cli.py
+check: pytest -q && ruff check .
+timeout: 600
+```
+
 **What to return.** The closing report from the shared rules: status, final SHA, the test command with the output that proves it, files touched and doubts. If something above is ambiguous, return NEEDS_CONTEXT instead of guessing. After two failures on the same criterion, return BLOCKED with the error and the diff.

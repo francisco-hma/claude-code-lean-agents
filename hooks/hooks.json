@@ -1,0 +1,29 @@
+{
+  "description": "Lean agents mechanical gate: a builder cannot close a task whose checks fail, and Codex review runs only after they pass. Opt-in per task via .lean-agents/task.",
+  "hooks": {
+    "SubagentStop": [
+      {
+        "matcher": "(^|:)builder$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs\" stop",
+            "timeout": 900
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs\" review",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -48,6 +48,24 @@ In Superpowers' subagent-driven development the task brief is the contract; the 
 
 Two failures on the same criterion: stop and return BLOCKED with the error and the diff.
 
+## Mechanical gate (opt-in per task)
+
+When dispatching a builder, the coordinator writes `.lean-agents/task` at the repository root (in a worktree, that worktree's root). It holds the contract's base SHA, its allowed files and the project's existing check command; reuse that command, do not invent new checks:
+
+```
+base: 3f9c2e1
+allowed: todo/cli.py tests/test_cli.py
+check: pytest -q && ruff check .
+timeout: 600
+```
+
+`timeout` is optional (seconds, default 600). `allowed` takes space-separated paths or globs (`*` within a segment, `**` across segments).
+
+- The builder cannot close until the gate passes: changes only inside the allowed files, everything committed, and the check exits 0. A failure sends the reasons back to the builder.
+- After two failures the gate stops blocking and writes `status: blocked` in `.lean-agents/gate.json`. The coordinator treats that as BLOCKED and starts a rescue.
+- The Codex review command is denied until `gate.json` says `passed` on the current HEAD, so the review only runs on work whose mechanical checks pass.
+- Without `.lean-agents/task` the gate does nothing.
+
 ## Independent review: whoever reviews did not build
 
 Codex replaces Superpowers' per-task and final reviewers and covers both spec compliance and code quality. Run its adversarial review against the contract and the diff, with the repository root as working directory so it reads the project's `AGENTS.md`:
@@ -79,4 +97,4 @@ A `needs-attention` verdict is fixed or escalated before closing. The reviewer r
 
 ## What is effective and what is guidance
 
-Effective (enforced by Claude Code): each agent's model, the explorer's read-only tools, the builder's inability to spawn agents. Guidance (followed by the model): allowed files, the two-failure stop, waits, when to explore. Measure in real work, not synthetic benchmarks: compare quota usage per completed task before and after.
+Effective (enforced by Claude Code): each agent's model, the explorer's read-only tools, the builder's inability to spawn agents. Also enforced, only when `.lean-agents/task` is present: allowed files, the two-failure stop and review after the checks pass. Guidance (followed by the model): the same three rules without a task file, waits, when to explore. Measure in real work, not synthetic benchmarks: compare quota usage per completed task before and after.

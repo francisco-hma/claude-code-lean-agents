@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 · 2026-12-07
+
+Mechanical gate.
+
+- `scripts/gate.mjs` and `hooks/hooks.json`: a builder cannot close a task whose allowed-files scope, commit state or check command fail, and the Codex review command is denied until those checks have passed on the current HEAD.
+- Opt-in per task through `.lean-agents/task`; without it nothing changes. Two failed closes mark the task `blocked` in `.lean-agents/gate.json` for rescue.
+- Tests in `tests/gate.test.mjs`; no dependencies.
+
 ## 0.1.0 · 2026-12-07
 
 First release.

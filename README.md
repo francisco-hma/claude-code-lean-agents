@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.1.0-informational.svg" alt="Version 0.1.0"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.2.0-informational.svg" alt="Version 0.2.0"></a>
   <a href="https://code.claude.com/docs/en/overview"><img src="https://img.shields.io/badge/Claude%20Code-plugin-D97757.svg" alt="Claude Code plugin"></a>
   <a href="https://github.com/openai/codex-plugin-cc"><img src="https://img.shields.io/badge/review-Codex-000000.svg" alt="Review with Codex"></a>
 </p>
@@ -81,7 +81,7 @@ flowchart LR
 2. **Contract.** For each task, the coordinator writes or completes the contract. In Superpowers' subagent-driven development the task brief is the contract; the coordinator fills in what it lacks: invariants, allowed files, test commands and what not to load.
 3. **Explore, only if needed.** If the coordinator does not know where something is and finding it takes several searches, it sends the `explorer`. If it knows the file, it reads the range itself.
 4. **Build.** The `builder` implements exactly the contract from the given base SHA. Parallel builders each get their own git worktree.
-5. **Report.** The builder returns a closing report with the command it ran and the output that proves it. A claim without output does not count.
+5. **Report.** The builder returns a closing report with the command it ran and the output that proves it. A claim without output does not count. If the project uses the mechanical gate (see [Configuration](#configuration)), the builder cannot close until its allowed-files scope, commit state and check command pass.
 6. **Review.** Codex reviews the diff against the contract: compliance (every criterion met, nothing out of scope, nothing missing) and quality (defects, tests that really test, security, maintainability). A `needs-attention` verdict is fixed or escalated before the task closes.
 7. **Rescue.** If the builder reports BLOCKED or fails the same criterion twice, an Opus subagent receives the contract, the diff and the error, but not the failed trajectory.
 
@@ -99,9 +99,9 @@ The model is chosen when the session starts. Switching models mid-conversation d
 | Role | Model | When | Enforced by |
 |---|---|---|---|
 | `explorer` | Haiku | Only when finding something takes several searches or reads | Its model and read-only tool list |
-| `builder` | Sonnet | Every delegated implementation, delicate ones included | Its model, and it cannot spawn agents |
+| `builder` | Sonnet | Every delegated implementation, delicate ones included | Its model, it cannot spawn agents, and the gate when a task file is present |
 | Rescue | Opus | After BLOCKED or two failures on one criterion | Guidance in the skill |
-| Reviewer | Codex | Every change, at the depth its risk needs | Guidance in the skill, plus a permission rule for the review command |
+| Reviewer | Codex | Every change, at the depth its risk needs | Guidance in the skill, a permission rule for the review command, and the gate, which denies the review until the checks pass |
 | Top-tier model | — | Only when the person asks | Guidance in the skill |
 
 ### Review policy
@@ -181,6 +181,7 @@ Everything is plain Markdown and Claude Code settings; there is no configuration
 | Builder model and effort | `agents/builder.md` frontmatter: `model`, `effort` | Sonnet, medium |
 | Explorer model, effort and tools | `agents/explorer.md` frontmatter | Haiku, medium, read-only tools |
 | Failures before rescue | Skill and shared rules | 2 on the same criterion |
+| Mechanical gate | `.lean-agents/task` at the repository root, written by the coordinator: `base`, `allowed`, `check`, optional `timeout` in seconds | Off until the file exists; timeout 600 |
 | Explorer budget | `agents/explorer.md` | Stops past ~100k tokens of context; handoff under ~2,000 tokens |
 | Codex model per tier | The `--model` passed to the review command | Standard for routine, strongest for critical and irreversible |
 | Review command permission | `~/.claude/settings.json` | Not set until you add it |
@@ -200,11 +201,11 @@ Some rules are guaranteed by Claude Code itself; others are instructions the mod
 
 | Enforced by Claude Code | Followed as guidance |
 |---|---|
-| Each agent's model and effort | Which files a builder may touch |
-| The explorer's read-only tool list | Stopping after two failures |
-| The builder cannot spawn agents | When to explore and when to read directly |
-| The review command runs without a prompt only if you allow it | Review depth by risk tier |
-| | Waiting limits and output filtering |
+| Each agent's model and effort | When to explore and when to read directly |
+| The explorer's read-only tool list | Review depth by risk tier |
+| The builder cannot spawn agents | Waiting limits and output filtering |
+| The review command runs without a prompt only if you allow it | The same scope and two-failure rules when there is no task file |
+| With a task file: allowed files, commit state and the check before a builder closes, the stop after two failures, and Codex review only after the checks pass | |
 
 ## Repository
 
@@ -217,6 +218,12 @@ skills/lean-agents/
   SKILL.md                 the rules
   references/
     agents-md-template.md  shared rules for Claude Code and Codex
+hooks/
+  hooks.json               registers the gate on SubagentStop and PreToolUse
+scripts/
+  gate.mjs                 the mechanical gate
+tests/
+  gate.test.mjs            tests for the gate
 agents/
   builder.md               Sonnet, implements one contract
   explorer.md              Haiku, read-only search
@@ -266,6 +273,7 @@ Only through the shared rules file you add and the two agents it installs. The s
 - The only measurement so far is a single before/after comparison on one project (n = 1), with lines of code as a proxy for work. See [`benchmarks/`](benchmarks/README.md#known-limits).
 - Most rules are guidance, not enforcement: a coordinator can still dispatch a builder on Opus or skip the explorer. Check the [enforced vs guidance](#what-is-enforced-and-what-is-guidance) table.
 - Codex reviews spend Codex quota; frequent use of the strongest model on many critical tasks can exhaust a ChatGPT Plus plan.
+- The gate is opt-in per task and only as good as the project's own check command: if the check is weak, passing it proves little.
 - The review command depends on the Codex plugin's script path and flags, which can change between versions.
 
 ## License
