@@ -67,19 +67,12 @@ Data, method and known limits are in [`benchmarks/`](benchmarks/). The next meas
 
 ### The life of a task
 
-```mermaid
-flowchart LR
-    C["Coordinator<br/>Opus or Sonnet"] -->|"where is it?"| E["explorer<br/>Haiku, read-only"]
-    E -->|"handoff with path:line"| C
-    C -->|"contract"| B["builder<br/>Sonnet"]
-    B -->|"closes"| G["Mechanical gate<br/>tests · scope · commit"]
-    G -->|"fails: error tail"| B
-    G -->|"passed"| R["Codex review<br/>contract + diff"]
-    R -->|"needs-attention"| B
-    R -->|"approve"| C
-    G -->|"2nd failure"| X["Rescue<br/>Opus"]
-    X -->|"closes"| G
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/task-flow.en.dark.svg">
+    <img src="assets/task-flow.en.light.svg" width="760" alt="The life of a task: 1 Plan (Opus), 2 Coordinate (Opus or Sonnet), 3 builder (Sonnet) with optional explorer (Haiku) and rescue (the builder on Opus, after 2 failures), 4 mechanical gate with no model involved (fails send the task back to the builder), 5 Codex review against the contract and the diff, then done.">
+  </picture>
+</p>
 
 1. **Plan.** An Opus session turns the idea into a plan, usually with Superpowers' planning skills. Hard decisions are made here, once, and written down.
 2. **Contract.** For each task, the coordinator writes or completes the contract. In Superpowers' subagent-driven development the task brief is the contract; the coordinator fills in what it lacks: invariants, allowed files, test commands and what not to load.

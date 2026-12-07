@@ -67,19 +67,12 @@ Los datos, el método y los límites conocidos están en [`benchmarks/`](benchma
 
 ### La vida de una tarea
 
-```mermaid
-flowchart LR
-    C["Coordinador<br/>Opus o Sonnet"] -->|"¿dónde está?"| E["explorer<br/>Haiku, solo lectura"]
-    E -->|"traspaso con ruta:línea"| C
-    C -->|"contrato"| B["builder<br/>Sonnet"]
-    B -->|"cierra"| G["Puerta mecánica<br/>tests · alcance · commit"]
-    G -->|"falla: cola del error"| B
-    G -->|"pasa"| R["Revisión Codex<br/>contrato + diff"]
-    R -->|"needs-attention"| B
-    R -->|"aprobado"| C
-    G -->|"2.º fallo"| X["Rescate<br/>Opus"]
-    X -->|"cierra"| G
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/task-flow.es.dark.svg">
+    <img src="assets/task-flow.es.light.svg" width="760" alt="La vida de una tarea: 1 Planificar (Opus), 2 Coordinar (Opus o Sonnet), 3 builder (Sonnet) con explorer opcional (Haiku) y rescate (el builder en Opus, tras 2 fallos), 4 puerta mecánica sin modelo (si falla vuelve al builder), 5 revisión de Codex contra el contrato y el diff, y hecho.">
+  </picture>
+</p>
 
 1. **Plan.** Una sesión con Opus convierte la idea en un plan, normalmente con las skills de planificación de Superpowers. Las decisiones difíciles se toman aquí, una vez, y quedan escritas.
 2. **Contrato.** Para cada tarea, el coordinador escribe o completa el contrato. En el desarrollo con subagentes de Superpowers el task brief es el contrato; el coordinador añade lo que le falte: invariantes, archivos permitidos, comandos de prueba y qué no cargar.
