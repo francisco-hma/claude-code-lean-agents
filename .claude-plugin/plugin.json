@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Lean agents for Claude Code: Opus or Sonnet coordinates, Haiku explores, Sonnet builds from a contract, Codex reviews. A skill, two agents and a shared AGENTS.md template.",
   "author": {
-    "name": "Francisco Heras Martínez-Amo",
+    "name": "francisco-hma",
     "url": "https://github.com/francisco-hma"
   },
   "repository": "https://github.com/francisco-hma/claude-code-lean-agents",

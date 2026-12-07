@@ -1,7 +1,7 @@
 {
   "name": "claude-code-lean-agents",
   "owner": {
-    "name": "Francisco Heras Martínez-Amo",
+    "name": "francisco-hma",
     "url": "https://github.com/francisco-hma"
   },
   "description": "Lean agents for Claude Code: one model per role, contracts and independent Codex review.",

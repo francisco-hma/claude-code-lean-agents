@@ -115,4 +115,4 @@ Mídelo en trabajo real, no con pruebas sintéticas: compara la cuota por tarea 
 
 ## Licencia
 
-[MIT](LICENSE) · Francisco Heras Martínez-Amo
+[MIT](LICENSE) · francisco-hma

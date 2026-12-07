@@ -113,4 +113,4 @@ Measure in real work, not synthetic benchmarks: compare quota per finished task 
 
 ## License
 
-[MIT](LICENSE) · Francisco Heras Martínez-Amo
+[MIT](LICENSE) · francisco-hma
