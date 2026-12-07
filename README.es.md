@@ -55,14 +55,13 @@ No añade infraestructura nueva: aprovecha los agentes y ajustes de Claude Code,
 
 ## Resultados
 
-<!-- AUTHOR CHECK: (1) ¿Se puede nombrar aviation-weather-risk en público? (2) Confirma que la sesión de «antes» cubrió las fases 1–7 y poco más. -->
-Una comparación antes/después sobre un proyecto, aviation-weather-risk: las fases 1–7 se hicieron antes de este método y la fase 8 con él (diciembre de 2026).
+Una comparación antes/después sobre un proyecto de investigación real: las fases 1–7 se hicieron antes de este método y la fase 8 con él (diciembre de 2026).
 
-| Medida | Antes | Después | Cambio |
-|---|---:|---:|---:|
-| Coste por 1.000 líneas de Python, sin tests | 14,02 $ | 10,02 $ | **−29 %** |
-| Coste por 1.000 líneas de Python, con tests | 10,34 $ | 5,20 $ | −50 % |
-| Tokens de la fase 8, reparto real frente a todo en Opus | 179 $ | 110,6 $ | −38 % |
+| Medida | Cambio |
+|---|---:|
+| Coste por línea de Python, sin tests | **−29 %** |
+| Coste por línea de Python, con tests | −50 % |
+| Tokens de la fase 8: reparto real de modelos frente a los mismos tokens todos en Opus | −38 % |
 
 - **n = 1.** Una sola comparación entre fases distintas de un proyecto, no un benchmark controlado. El titular usa la fila más baja.
 - **Coste** es el precio equivalente en API de cada mensaje de los registros de sesión, subagentes incluidos; con suscripción mide uso de cuota, no dinero.

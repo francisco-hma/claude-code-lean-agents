@@ -55,14 +55,13 @@ It adds no new infrastructure: it reuses Claude Code's agents and settings, Supe
 
 ## Results
 
-<!-- AUTHOR CHECK: (1) OK to name aviation-weather-risk publicly? (2) Confirm the "before" session covered phases 1–7 and little else. -->
-One before/after comparison on one project, aviation-weather-risk: phases 1–7 built before this setup, phase 8 with it (December 2026).
+One before/after comparison on a real research project: phases 1–7 built before this setup, phase 8 with it (December 2026).
 
-| Measure | Before | After | Change |
-|---|---:|---:|---:|
-| Cost per 1,000 lines of Python, tests excluded | $14.02 | $10.02 | **−29%** |
-| Cost per 1,000 lines of Python, tests included | $10.34 | $5.20 | −50% |
-| Phase 8's tokens, actual mix vs all-Opus | $179 | $110.6 | −38% |
+| Measure | Change |
+|---|---:|
+| Cost per line of Python, tests excluded | **−29%** |
+| Cost per line of Python, tests included | −50% |
+| Phase 8's tokens, actual model mix vs the same tokens all on Opus | −38% |
 
 - **n = 1.** A single comparison between different phases of one project, not a controlled benchmark. The headline uses the lowest row.
 - **Cost** is the API-equivalent price of every message in the session logs, subagents included; on a subscription it measures quota use, not money.
