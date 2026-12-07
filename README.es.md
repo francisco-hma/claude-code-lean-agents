@@ -2,19 +2,19 @@
 
 [![Licencia: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Versión](https://img.shields.io/badge/version-0.1.0-informational.svg)](CHANGELOG.md)
-[![Plugin de Claude Code](https://img.shields.io/badge/Claude%20Code-plugin-D97757.svg)](https://docs.claude.com/en/docs/claude-code/overview)
+[![Plugin de Claude Code](https://img.shields.io/badge/Claude%20Code-plugin-D97757.svg)](https://code.claude.com/docs/en/overview)
 
 [English](README.md)
 
 <table>
 <tr>
-<td align="center" width="33%"><h3>−29 %</h3>de coste por línea de código<br><sub>sin tests · un proyecto, n = 1 · <a href="#resultados">resultados</a></sub></td>
-<td align="center" width="33%"><h3>−38 %</h3>frente al mismo trabajo todo en Opus<br><sub>tokens de la fase 8 recalculados · <a href="benchmarks/">método</a></sub></td>
+<td align="center" width="33%"><h3>−50 %</h3>de coste por línea de código<br><sub>con tests · un proyecto, n = 1 · <a href="#resultados">resultados</a></sub></td>
+<td align="center" width="33%"><h3>−29 %</h3>sin contar los tests<br><sub>la cifra conservadora · <a href="#resultados">resultados</a></sub></td>
 <td align="center" width="33%"><h3>64 % → 37 %</h3>peso de Opus en el gasto<br><sub>antes → después · <a href="#resultados">gráfico</a></sub></td>
 </tr>
 </table>
 
-**Alrededor de un 30 % menos de gasto por línea de código entregada**, en una primera comparación antes/después sobre un proyecto real ([resultados](#resultados), n = 1). Lean agents manda cada tipo de trabajo al modelo más barato que lo hace bien: Opus planifica, Sonnet construye a partir de un contrato escrito, Haiku busca y Codex revisa con su propia cuota.
+**Hasta un 50 % menos de gasto por línea de código**, alrededor de un 30 % sin contar los tests, en una primera comparación antes/después sobre un proyecto real ([resultados](#resultados), n = 1). Lean agents manda cada tipo de trabajo al modelo más barato que lo hace bien: Opus planifica, Sonnet construye a partir de un contrato escrito, Haiku busca y Codex revisa con su propia cuota.
 
 **[Inicio rápido](#inicio-rápido) · [Requisitos](#requisitos) · [Cómo funciona](#cómo-funciona) · [Resultados](#resultados) · [Qué trae el plugin](#qué-trae-el-plugin) · [Ejemplo](#ejemplo) · [Configuración](#configuración) · [Mídelo tú](#mídelo-tú)**
 
@@ -29,7 +29,7 @@ Después completa la [configuración](#configuración): comparte un archivo de n
 
 ## Requisitos
 
-- [Claude Code](https://docs.claude.com/en/docs/claude-code/overview).
+- [Claude Code](https://code.claude.com/docs/en/overview).
 - [Superpowers](https://github.com/obra/superpowers), para el desarrollo con subagentes y como revisor de reserva.
 - El [plugin de Codex para Claude Code](https://github.com/openai/codex-plugin-cc). Necesita una cuenta de ChatGPT o una API key de OpenAI, y cada revisión gasta cuota de Codex.
 - Node 18.18 o posterior, para ejecutar el script de revisión de Codex.
@@ -69,16 +69,16 @@ Una comparación antes/después sobre un proyecto de investigación real: las fa
 
 | Medida | Cambio |
 |---|---:|
-| Coste por línea de Python, sin tests | **−29 %** |
-| Coste por línea de Python, con tests | −50 % |
-| Tokens de la fase 8: reparto real de modelos frente a los mismos tokens todos en Opus | −38 % |
+| **Coste por línea de Python, con tests** | **−50 %** |
+| **Coste por línea de Python, sin tests** | **−29 %** |
+| Tokens de la fase 8: reparto real de modelos frente a los mismos tokens todos en Opus (suponiendo que Opus usaría los mismos tokens) | −38 % |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/model-mix.es.dark.svg">
   <img src="assets/model-mix.es.light.svg" alt="Reparto del gasto por modelo. Antes, fases 1–7: Opus 64 %, Sonnet 25 %, modelo de gama alta 11 %. Después, fase 8: Opus 37 %, Sonnet 63 %. Haiku por debajo del 1 % en las dos." width="760">
 </picture>
 
-- **n = 1.** Una sola comparación entre fases distintas de un proyecto, no un benchmark controlado. El titular usa la fila más baja.
+- **n = 1.** Una sola comparación entre fases distintas de un proyecto, no un benchmark controlado. La cifra del titular incluye los tests, que son el 48 % de las líneas de la fase 8 frente al 26 % de antes y más baratos de escribir; sin ellos, el ahorro es de alrededor de un 30 %.
 - **Coste** es el precio equivalente en API de cada mensaje de los registros de sesión, subagentes incluidos; con suscripción mide uso de cuota, no dinero.
 - **Trabajo** son las líneas de Python añadidas, separadas en código y tests. Detalles, datos y límites conocidos: [`benchmarks/`](benchmarks/) (en inglés).
 
