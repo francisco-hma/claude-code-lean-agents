@@ -6,7 +6,17 @@
 
 [English](README.md)
 
+<table>
+<tr>
+<td align="center" width="33%"><h3>−29 %</h3>de coste por línea de código<br><sub>sin tests · un proyecto, n = 1 · <a href="#resultados">resultados</a></sub></td>
+<td align="center" width="33%"><h3>−38 %</h3>frente al mismo trabajo todo en Opus<br><sub>tokens de la fase 8 recalculados · <a href="benchmarks/">método</a></sub></td>
+<td align="center" width="33%"><h3>64 % → 37 %</h3>peso de Opus en el gasto<br><sub>antes → después · <a href="#resultados">gráfico</a></sub></td>
+</tr>
+</table>
+
 **Alrededor de un 30 % menos de gasto por línea de código entregada**, en una primera comparación antes/después sobre un proyecto real ([resultados](#resultados), n = 1). Lean agents manda cada tipo de trabajo al modelo más barato que lo hace bien: Opus planifica, Sonnet construye a partir de un contrato escrito, Haiku busca y Codex revisa con su propia cuota.
+
+**[Inicio rápido](#inicio-rápido) · [Requisitos](#requisitos) · [Cómo funciona](#cómo-funciona) · [Resultados](#resultados) · [Qué trae el plugin](#qué-trae-el-plugin) · [Ejemplo](#ejemplo) · [Configuración](#configuración) · [Mídelo tú](#mídelo-tú)**
 
 ## Inicio rápido
 
@@ -62,6 +72,11 @@ Una comparación antes/después sobre un proyecto de investigación real: las fa
 | Coste por línea de Python, sin tests | **−29 %** |
 | Coste por línea de Python, con tests | −50 % |
 | Tokens de la fase 8: reparto real de modelos frente a los mismos tokens todos en Opus | −38 % |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/model-mix.es.dark.svg">
+  <img src="assets/model-mix.es.light.svg" alt="Reparto del gasto por modelo. Antes, fases 1–7: Opus 64 %, Sonnet 25 %, modelo de gama alta 11 %. Después, fase 8: Opus 37 %, Sonnet 63 %. Haiku por debajo del 1 % en las dos." width="760">
+</picture>
 
 - **n = 1.** Una sola comparación entre fases distintas de un proyecto, no un benchmark controlado. El titular usa la fila más baja.
 - **Coste** es el precio equivalente en API de cada mensaje de los registros de sesión, subagentes incluidos; con suscripción mide uso de cuota, no dinero.

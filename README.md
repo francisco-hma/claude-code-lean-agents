@@ -6,7 +6,17 @@
 
 [Español](README.es.md)
 
+<table>
+<tr>
+<td align="center" width="33%"><h3>−29%</h3>cost per line of code<br><sub>tests excluded · one project, n = 1 · <a href="#results">results</a></sub></td>
+<td align="center" width="33%"><h3>−38%</h3>vs the same work all on Opus<br><sub>phase 8's tokens re-priced · <a href="benchmarks/">method</a></sub></td>
+<td align="center" width="33%"><h3>64% → 37%</h3>Opus share of spend<br><sub>before → after · <a href="#results">chart</a></sub></td>
+</tr>
+</table>
+
 **About 30% less spend per line of code delivered**, in a first before/after comparison on a real project ([results](#results), n = 1). Lean agents sends each kind of work to the cheapest model that does it well: Opus plans, Sonnet builds from a written contract, Haiku searches, and Codex reviews on its own quota.
+
+**[Quick start](#quick-start) · [Requirements](#requirements) · [How it works](#how-it-works) · [Results](#results) · [What is in the plugin](#what-is-in-the-plugin) · [Example](#example) · [Setup](#setup) · [Measure it yourself](#measure-it-yourself)**
 
 ## Quick start
 
@@ -62,6 +72,11 @@ One before/after comparison on a real research project: phases 1–7 built befor
 | Cost per line of Python, tests excluded | **−29%** |
 | Cost per line of Python, tests included | −50% |
 | Phase 8's tokens, actual model mix vs the same tokens all on Opus | −38% |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/model-mix.en.dark.svg">
+  <img src="assets/model-mix.en.light.svg" alt="Share of spend by model. Before, phases 1–7: Opus 64%, Sonnet 25%, top-tier model 11%. After, phase 8: Opus 37%, Sonnet 63%. Haiku under 1% in both." width="760">
+</picture>
 
 - **n = 1.** A single comparison between different phases of one project, not a controlled benchmark. The headline uses the lowest row.
 - **Cost** is the API-equivalent price of every message in the session logs, subagents included; on a subscription it measures quota use, not money.
