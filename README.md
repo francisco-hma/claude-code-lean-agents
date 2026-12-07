@@ -2,6 +2,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+  <a href="https://github.com/francisco-hma/claude-code-lean-agents/actions/workflows/test.yml"><img src="https://github.com/francisco-hma/claude-code-lean-agents/actions/workflows/test.yml/badge.svg" alt="tests"></a>
   <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.2.0-informational.svg" alt="Version 0.2.0"></a>
   <a href="https://code.claude.com/docs/en/overview"><img src="https://img.shields.io/badge/Claude%20Code-plugin-D97757.svg" alt="Claude Code plugin"></a>
   <a href="https://github.com/openai/codex-plugin-cc"><img src="https://img.shields.io/badge/review-Codex-000000.svg" alt="Review with Codex"></a>
@@ -37,7 +38,7 @@ Lean Agents is a Claude Code plugin that makes agentic development cheaper witho
 - **Written contracts: every delegated task says what done means.** A contract has eight fields: goal, out of scope, invariants, base SHA, allowed files, acceptance criteria each with a test command, what to read and what not to load, and what to return. The builder answers with a closing report (DONE, BLOCKED or NEEDS_CONTEXT, final SHA, the test output that proves it, files touched, doubts). A well-specified contract is what lets a cheaper model do the work.
 - **Review scaled to risk: whoever reviews did not build.** Codex reviews against the contract and the diff, never against the builder's conversation. Routine work is reviewed once per batch, critical work once per task with Codex's strongest model, and irreversible steps get Codex plus an Opus reviewer. Without Codex, review falls back to Superpowers' reviewer; it is never skipped.
 - **Context in layers and cache discipline: load only what the task needs.** Global rules, then the project's `AGENTS.md`, then the contract, then references read by range and cited as `path:line`. The model is chosen when a session starts and never switched midway, and context is never cut by size, only at independent task boundaries, so the prompt cache keeps working.
-- **A mechanical gate: checks that do not depend on the model.** When a task opts in, a hook refuses to let the builder close until its changes stay inside the allowed files, everything is committed and the project's own check command passes. Before the Codex review, the coordinator runs `gate.mjs verify`, a plain command that exits 0 only if the checks passed on the current HEAD with a clean tree; that step is a mechanical check the coordinator runs, not something a hook forces. It reuses the check command the project already has and adds no new tools. The exceptions, plainly: the first failed close is blocked; the second lets the builder stop with `blocked` and the task goes to a rescue, dispatched as the builder on Opus so it closes through the same gate; an internal gate error fails open; and approval is read from the gate state, never inferred from the builder stopping. `verify` fails closed: it prints `no task` only when the task file is confirmed absent, and any other error exits 1. When the task ends (last review passed, or cancelled), the coordinator runs `gate.mjs done`, which retires the task file and its approval state so the next task in that worktree starts ungated.
+- **A mechanical gate: checks that do not depend on the model.** When a task opts in, a hook refuses to let the builder close until its changes stay inside the allowed files, everything is committed and the project's own check command passes; the coordinator runs `gate.mjs verify` before the Codex review. Details in [docs/gate.md](docs/gate.md).
 
 Lean Agents builds on two projects: [Superpowers](https://github.com/obra/superpowers), whose subagent-driven development provides the plan → task → review loop, and the [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc), which provides the adversarial review. It changes who does each step of that loop, and how much each step costs.
 
@@ -84,7 +85,7 @@ flowchart LR
 2. **Contract.** For each task, the coordinator writes or completes the contract. In Superpowers' subagent-driven development the task brief is the contract; the coordinator fills in what it lacks: invariants, allowed files, test commands and what not to load.
 3. **Explore, only if needed.** If the coordinator does not know where something is and finding it takes several searches, it sends the `explorer`. If it knows the file, it reads the range itself.
 4. **Build.** The `builder` implements exactly the contract from the given base SHA. Parallel builders each get their own git worktree.
-5. **Report.** The builder returns a closing report with the command it ran and the output that proves it. A claim without output does not count. If the project uses the mechanical gate (see [Configuration](#configuration)), the first failed close is blocked and the reasons go back to the builder; the second lets it stop with `blocked` in the gate state and the task goes to rescue. An internal gate error fails open. The coordinator confirms approval in the gate state (`state/<activation>.json` in the gate folder of the git dir, `status: passed` on the reported SHA), never from the builder stopping.
+5. **Report.** The builder returns a closing report with the command it ran and the output that proves it. A claim without output does not count. If the project uses the mechanical gate (see [Configuration](#configuration)), a failed close is blocked and goes back to the builder; the second failure goes to rescue, and approval is read from the gate state, never from the builder stopping. How it works: [docs/gate.md](docs/gate.md).
 6. **Review.** Codex reviews the diff against the contract: compliance (every criterion met, nothing out of scope, nothing missing) and quality (defects, tests that really test, security, maintainability). A `needs-attention` verdict is fixed or escalated before the task closes.
 7. **Rescue.** If the builder reports BLOCKED or fails the same criterion twice, the `builder` agent is dispatched again with `model: opus`; it receives the contract, the diff and the error, but not the failed trajectory, and closes through the same gate.
 
@@ -138,6 +139,7 @@ Decisions already made are cited from their document, not repeated. Plans, resea
 - [Superpowers](https://github.com/obra/superpowers), for subagent-driven development and as the fallback reviewer.
 - The [Codex plugin for Claude Code](https://github.com/openai/codex-plugin-cc). It needs a ChatGPT account or an OpenAI API key, and each review spends Codex quota.
 - Node 18.18 or later, to run the Codex review script.
+- For the mechanical gate, a POSIX shell (macOS or Linux). Windows is not supported.
 
 Without Codex, Lean Agents still works: review falls back to Superpowers' reviewer.
 
@@ -227,6 +229,10 @@ scripts/
   gate.mjs                 the mechanical gate
 tests/
   gate.test.mjs            tests for the gate
+docs/
+  gate.md, gate.es.md      how the mechanical gate works
+.github/workflows/
+  test.yml                 CI: the gate tests on Linux and macOS
 agents/
   builder.md               Sonnet, implements one contract
   explorer.md              Haiku, read-only search
@@ -279,6 +285,7 @@ Only through the shared rules file you add and the two agents it installs. The s
 - The gate is opt-in per task and only as good as the project's own check command: if the check is weak, passing it proves little. Its task file lives in the git directory, so a cloned repository cannot supply one; anyone with write access to the local filesystem is outside its threat model.
 - The review command depends on the Codex plugin's script path and flags, which can change between versions.
 - Nothing stops a coordinator from launching the Codex review without running `gate.mjs verify` first: that order is a check the coordinator runs, not an enforced rule. The review only spends quota, so it is not a security boundary.
+- The gate needs a POSIX shell (macOS or Linux); Windows is not supported.
 - The gate assumes one coordinator per worktree that runs `verify`, `done` and the next dispatch one after another. Retiring and re-dispatching a task while a `verify` or a builder's close is still running in the same worktree is not supported.
 
 ## License

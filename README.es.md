@@ -2,6 +2,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="Licencia MIT"></a>
+  <a href="https://github.com/francisco-hma/claude-code-lean-agents/actions/workflows/test.yml"><img src="https://github.com/francisco-hma/claude-code-lean-agents/actions/workflows/test.yml/badge.svg" alt="tests"></a>
   <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.2.0-informational.svg" alt="Versión 0.1.0"></a>
   <a href="https://code.claude.com/docs/en/overview"><img src="https://img.shields.io/badge/Claude%20Code-plugin-D97757.svg" alt="Plugin de Claude Code"></a>
   <a href="https://github.com/openai/codex-plugin-cc"><img src="https://img.shields.io/badge/review-Codex-000000.svg" alt="Revisión con Codex"></a>
@@ -37,7 +38,7 @@ Lean Agents es un plugin de Claude Code que abarata el desarrollo con agentes si
 - **Contratos escritos: cada tarea delegada dice qué significa terminada.** Un contrato tiene ocho campos: objetivo, fuera de alcance, invariantes, SHA base, archivos permitidos, criterios de aceptación cada uno con su comando de prueba, qué leer y qué no cargar, y qué devolver. El constructor responde con un informe de cierre (DONE, BLOCKED o NEEDS_CONTEXT, SHA final, la salida de la prueba que lo demuestra, archivos tocados y dudas). Un contrato bien especificado es lo que permite que un modelo más barato haga el trabajo.
 - **Revisión según el riesgo: quien revisa no ha construido.** Codex revisa contra el contrato y el diff, nunca contra la conversación del constructor. Lo rutinario se revisa una vez por lote, lo crítico una vez por tarea con el modelo más fuerte de Codex, y los pasos irreversibles llevan Codex más un revisor Opus. Sin Codex, la revisión pasa al revisor de Superpowers; nunca se salta.
 - **Contexto por capas y cuidado de la caché: cargar solo lo que la tarea necesita.** Normas globales, después el `AGENTS.md` del proyecto, después el contrato, y después referencias leídas por rangos y citadas como `ruta:línea`. El modelo se elige al empezar la sesión y nunca se cambia a mitad, y el contexto nunca se corta por tamaño, solo en fronteras entre tareas independientes, para que la caché de prompts siga funcionando.
-- **Una puerta mecánica: comprobaciones que no dependen del modelo.** Cuando una tarea la activa, un hook no deja cerrar al constructor hasta que sus cambios quedan dentro de los archivos permitidos, todo está confirmado en commit y pasa el comando de comprobación del propio proyecto. Antes de la revisión de Codex, el coordinador ejecuta `gate.mjs verify`, un comando simple que sale con 0 solo si las comprobaciones pasaron sobre el HEAD actual con el árbol limpio; ese paso es una comprobación mecánica que ejecuta el coordinador, no algo que un hook fuerce. Reutiliza el comando de comprobación que el proyecto ya tiene y no añade herramientas nuevas. Las excepciones, sin rodeos: el primer cierre fallido se bloquea; el segundo deja parar al constructor con `blocked` y la tarea pasa a un rescate, lanzado como el constructor con Opus para que cierre por la misma puerta; un error interno deja la puerta abierta; y la aprobación se lee del estado de la puerta, nunca se deduce de que el constructor se detenga. `verify` falla cerrado: imprime `no task` solo si se confirma que el archivo de tarea no existe, y cualquier otro error sale con 1. Cuando la tarea termina (última revisión aprobada, o cancelada), el coordinador ejecuta `gate.mjs done`, que retira el archivo de tarea y su estado de aprobación para que la siguiente tarea de ese worktree empiece sin puerta.
+- **Una puerta mecánica: comprobaciones que no dependen del modelo.** Cuando una tarea la activa, un hook no deja cerrar al constructor hasta que sus cambios quedan dentro de los archivos permitidos, todo está confirmado en commit y pasa el comando de comprobación del propio proyecto; el coordinador ejecuta `gate.mjs verify` antes de la revisión de Codex. Detalles en [docs/gate.es.md](docs/gate.es.md).
 
 Lean Agents se apoya en dos proyectos: [Superpowers](https://github.com/obra/superpowers), cuyo desarrollo con subagentes aporta el ciclo plan → tarea → revisión, y el [plugin de Codex para Claude Code](https://github.com/openai/codex-plugin-cc), que aporta la revisión adversarial. Lo que cambia es quién hace cada paso de ese ciclo y cuánto cuesta cada paso.
 
@@ -84,7 +85,7 @@ flowchart LR
 2. **Contrato.** Para cada tarea, el coordinador escribe o completa el contrato. En el desarrollo con subagentes de Superpowers el task brief es el contrato; el coordinador añade lo que le falte: invariantes, archivos permitidos, comandos de prueba y qué no cargar.
 3. **Explorar, solo si hace falta.** Si el coordinador no sabe dónde está algo y encontrarlo exige varias búsquedas, manda al `explorer`. Si conoce el archivo, lee él el rango.
 4. **Construir.** El `builder` implementa exactamente el contrato desde el SHA base. Si hay varios constructores en paralelo, cada uno trabaja en su propio worktree de git.
-5. **Informe.** El constructor devuelve un informe de cierre con el comando que ejecutó y la salida que lo demuestra. Una afirmación sin salida no cuenta. Si el proyecto usa la puerta mecánica (ver [Configuración](#configuración)), el primer cierre fallido se bloquea y los motivos vuelven al constructor; el segundo le deja parar con `blocked` en el estado de la puerta y la tarea pasa a rescate. Un error interno de la puerta la deja abierta. El coordinador confirma la aprobación en el estado de la puerta (`state/<activación>.json` en la carpeta de la puerta del directorio de git, `status: passed` sobre el SHA informado), nunca porque el constructor se detenga.
+5. **Informe.** El constructor devuelve un informe de cierre con el comando que ejecutó y la salida que lo demuestra. Una afirmación sin salida no cuenta. Si el proyecto usa la puerta mecánica (ver [Configuración](#configuración)), un cierre fallido se bloquea y vuelve al constructor; el segundo fallo pasa a rescate, y la aprobación se lee del estado de la puerta, nunca porque el constructor se detenga. Cómo funciona: [docs/gate.es.md](docs/gate.es.md).
 6. **Revisión.** Codex revisa el diff contra el contrato: cumplimiento (cada criterio cumplido, nada fuera de alcance, nada que falte) y calidad (defectos, pruebas que de verdad prueban, seguridad y mantenibilidad). Un veredicto `needs-attention` se corrige o se escala antes de cerrar la tarea.
 7. **Rescate.** Si el constructor devuelve BLOCKED o falla dos veces el mismo criterio, se lanza otra vez el agente `builder` con `model: opus`; recibe el contrato, el diff y el error, pero no la trayectoria fallida, y cierra por la misma puerta.
 
@@ -138,6 +139,7 @@ Las decisiones ya tomadas se citan desde su documento, no se repiten. Planes, in
 - [Superpowers](https://github.com/obra/superpowers), para el desarrollo con subagentes y como revisor de reserva.
 - El [plugin de Codex para Claude Code](https://github.com/openai/codex-plugin-cc). Necesita una cuenta de ChatGPT o una API key de OpenAI, y cada revisión gasta cuota de Codex.
 - Node 18.18 o posterior, para ejecutar el script de revisión de Codex.
+- Para la puerta mecánica, un shell POSIX (macOS o Linux). Windows no está soportado.
 
 Sin Codex, Lean Agents sigue funcionando: la revisión pasa al revisor de Superpowers.
 
@@ -227,6 +229,10 @@ scripts/
   gate.mjs                 la puerta mecánica
 tests/
   gate.test.mjs            pruebas de la puerta
+docs/
+  gate.md, gate.es.md      cómo funciona la puerta mecánica
+.github/workflows/
+  test.yml                 CI: las pruebas de la puerta en Linux y macOS
 agents/
   builder.md               Sonnet, implementa un contrato
   explorer.md              Haiku, búsqueda de solo lectura
@@ -279,6 +285,7 @@ Solo a través del archivo de normas compartido que añadas y de los dos agentes
 - La puerta es opcional por tarea y vale lo que valga el comando de comprobación del proyecto: si la comprobación es débil, pasarla demuestra poco. Su archivo de tarea vive en el directorio de git, así que un repositorio clonado no puede traer uno; quien tenga acceso de escritura al sistema de archivos local queda fuera de su modelo de amenazas.
 - El comando de revisión depende de la ruta y las opciones del script del plugin de Codex, que pueden cambiar entre versiones.
 - Nada impide que un coordinador lance la revisión de Codex sin ejecutar antes `gate.mjs verify`: ese orden es una comprobación que ejecuta el coordinador, no una regla impuesta. La revisión solo gasta cuota, así que no es una frontera de seguridad.
+- La puerta necesita un shell POSIX (macOS o Linux); Windows no está soportado.
 - La puerta supone un único coordinador por worktree que ejecuta `verify`, `done` y el siguiente encargo uno detrás de otro. Retirar y volver a encargar una tarea mientras un `verify` o el cierre de un constructor siguen en marcha en el mismo worktree no está soportado.
 
 ## Licencia

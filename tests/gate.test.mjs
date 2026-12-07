@@ -236,7 +236,14 @@ test('timeout kills descendants of the check', async () => {
   const pid = Number(fs.readFileSync(pidFile, 'utf8'));
   assert.ok(pid > 0);
   await new Promise((res) => setTimeout(res, 300));
-  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  let dead = false;
+  try { process.kill(pid, 0); } catch (e) { dead = e.code === 'ESRCH'; }
+  if (!dead) {
+    // In containers an orphaned child can linger as a zombie: that counts as dead.
+    const st = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
+    dead = st === '' || st.startsWith('Z');
+  }
+  assert.ok(dead, 'descendant of the check is still alive');
 });
 
 test('output: one huge line and a long scope list stay under 8 KB and the JSON parses through a pipe', () => {
