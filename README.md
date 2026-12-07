@@ -276,9 +276,10 @@ Only through the shared rules file you add and the two agents it installs. The s
 - The only measurement so far is a single before/after comparison on one project (n = 1), with lines of code as a proxy for work. See [`benchmarks/`](benchmarks/README.md#known-limits).
 - Most rules are guidance, not enforcement: a coordinator can still dispatch a builder on Opus or skip the explorer. Check the [enforced vs guidance](#what-is-enforced-and-what-is-guidance) table.
 - Codex reviews spend Codex quota; frequent use of the strongest model on many critical tasks can exhaust a ChatGPT Plus plan.
-- The gate is opt-in per task and only as good as the project's own check command: if the check is weak, passing it proves little. It refuses a task file tracked by git, but anyone with write access to the local filesystem is outside its threat model.
+- The gate is opt-in per task and only as good as the project's own check command: if the check is weak, passing it proves little. Its task file lives in the git directory, so a cloned repository cannot supply one; anyone with write access to the local filesystem is outside its threat model.
 - The review command depends on the Codex plugin's script path and flags, which can change between versions.
 - Nothing stops a coordinator from launching the Codex review without running `gate.mjs verify` first: that order is a check the coordinator runs, not an enforced rule. The review only spends quota, so it is not a security boundary.
+- The gate assumes one coordinator per worktree that runs `verify`, `done` and the next dispatch one after another. Retiring and re-dispatching a task while a `verify` or a builder's close is still running in the same worktree is not supported.
 
 ## License
 

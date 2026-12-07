@@ -276,9 +276,10 @@ Solo a través del archivo de normas compartido que añadas y de los dos agentes
 - La única medición hasta ahora es una comparación antes/después en un solo proyecto (n = 1), con las líneas de código como medida aproximada del trabajo. Ver [`benchmarks/`](benchmarks/README.md#known-limits).
 - La mayoría de las reglas son pautas, no imposiciones: un coordinador todavía puede lanzar un constructor con Opus o saltarse el explorador. Mira la tabla de [qué se impone y qué es pauta](#qué-se-impone-y-qué-es-pauta).
 - Las revisiones de Codex gastan cuota de Codex; usar a menudo su modelo más fuerte en muchas tareas críticas puede agotar un plan ChatGPT Plus.
-- La puerta es opcional por tarea y vale lo que valga el comando de comprobación del proyecto: si la comprobación es débil, pasarla demuestra poco. Rechaza un archivo de tarea que git tenga bajo seguimiento, pero quien tenga acceso de escritura al sistema de archivos local queda fuera de su modelo de amenazas.
+- La puerta es opcional por tarea y vale lo que valga el comando de comprobación del proyecto: si la comprobación es débil, pasarla demuestra poco. Su archivo de tarea vive en el directorio de git, así que un repositorio clonado no puede traer uno; quien tenga acceso de escritura al sistema de archivos local queda fuera de su modelo de amenazas.
 - El comando de revisión depende de la ruta y las opciones del script del plugin de Codex, que pueden cambiar entre versiones.
 - Nada impide que un coordinador lance la revisión de Codex sin ejecutar antes `gate.mjs verify`: ese orden es una comprobación que ejecuta el coordinador, no una regla impuesta. La revisión solo gasta cuota, así que no es una frontera de seguridad.
+- La puerta supone un único coordinador por worktree que ejecuta `verify`, `done` y el siguiente encargo uno detrás de otro. Retirar y volver a encargar una tarea mientras un `verify` o el cierre de un constructor siguen en marcha en el mismo worktree no está soportado.
 
 ## Licencia
 
