@@ -2,24 +2,55 @@
 
 [English](README.md)
 
+<!-- AUTHOR CHECK: una línea sobre qué significa «F2». -->
+**F2** significa: _[AUTHOR CHECK]_.
+
 F2 es un conjunto pequeño de reglas para el desarrollo con agentes en Claude Code y Codex. Cada tipo de trabajo va al modelo más barato que lo hace bien, cada tarea delegada lleva un contrato escrito y cada cambio lo revisa un agente que no lo ha construido.
 
 No añade infraestructura nueva: aprovecha los agentes y ajustes de Claude Code, el desarrollo con subagentes de [Superpowers](https://github.com/obra/superpowers) y el [plugin de Codex para Claude Code](https://github.com/openai/codex-plugin-cc).
+
+## Requisitos
+
+- [Claude Code](https://docs.claude.com/en/docs/claude-code/overview).
+- [Superpowers](https://github.com/obra/superpowers), para el desarrollo con subagentes y como revisor de reserva.
+- El [plugin de Codex para Claude Code](https://github.com/openai/codex-plugin-cc). Necesita una cuenta de ChatGPT o una API key de OpenAI, y cada revisión gasta cuota de Codex.
+- Node 18.18 o posterior, para ejecutar el script de revisión de Codex.
+
+**Sin Codex** F2 sigue funcionando: la revisión pasa al revisor de Superpowers, como dice la skill. La revisión nunca se salta.
 
 ## La idea
 
 | Trabajo | Quién lo hace | Por qué |
 |---|---|---|
 | Arquitectura, planes, contratos y decisiones difíciles | Coordina Opus | Aquí los errores son los caros |
-| Ejecutar un plan aprobado | Coordina Sonnet | Misma calidad en trabajo bien especificado, a menor coste |
+| Ejecutar un plan aprobado | Coordina Sonnet | Pensado para dar la misma calidad en trabajo bien especificado, a menor coste |
 | Encontrar cosas | `explorer` con Haiku, solo lectura | Buscar es trabajo barato; mejor fuera del contexto caro |
 | Construir | `builder` con Sonnet, a partir de un contrato | Lo delicado va en el contrato y en la revisión, no en un constructor más caro |
 | Rescate | Opus, tras un BLOCKED o dos fallos | El modelo más fuerte solo cuando hace falta |
 | Revisión | Codex, contra el contrato y el diff | Ojos independientes, y gasta de otra cuota |
 
+```mermaid
+flowchart LR
+    C["Coordinador<br/>Opus o Sonnet"] -->|"¿dónde está?"| E["explorer<br/>Haiku, solo lectura"]
+    E -->|"traspaso con ruta:línea"| C
+    C -->|"contrato"| B["builder<br/>Sonnet"]
+    B -->|"DONE + prueba"| R["Revisión Codex<br/>contrato + diff"]
+    R -->|"needs-attention"| B
+    R -->|"aprobado"| C
+    B -->|"BLOCKED o 2 fallos"| X["Rescate<br/>Opus"]
+    X --> R
+```
+
 La profundidad de la revisión va según el riesgo: lo rutinario se revisa una vez por lote, lo crítico una vez por tarea con el modelo más fuerte de Codex, y los pasos irreversibles (congelar un modelo o un protocolo, abrir un test sellado) llevan Codex más un revisor Opus.
 
 La skill de [`skills/f2-architecture/SKILL.md`](skills/f2-architecture/SKILL.md) tiene las reglas completas: los dos modos de coordinación, los papeles, el contexto por capas, el contrato, el informe de cierre, la política de revisión y el cuidado de la caché. Está en inglés para que sirva a más gente.
+
+## Ejemplo
+
+- [Un contrato relleno](examples/contract-example.md): una tarea pequeña en el formato de la skill.
+- [Su informe de cierre](examples/closing-report-example.md): lo que devuelve el `builder`.
+
+Los ejemplos están en inglés, como la skill.
 
 ## Qué trae el plugin
 
@@ -39,9 +70,23 @@ Después:
 
 1. Copia la plantilla a `~/.codex/AGENTS.md` y añade `@~/.codex/AGENTS.md` a `~/.claude/CLAUDE.md`, para que los dos agentes compartan las mismas normas.
 2. Instala Superpowers y el plugin de Codex, y permite el comando de revisión: `Bash(node *codex-companion.mjs adversarial-review *)`.
+
+   > Esta regla usa comodines: deja que Claude ejecute sin preguntar cualquier comando `node` que llame a un archivo llamado `codex-companion.mjs` con `adversarial-review`, desde cualquier ruta y con cualquier argumento. Revísala antes de añadirla y, si lo prefieres, restríngela a la ruta de tu plugin instalado.
+
 3. En cada proyecto, deja un `AGENTS.md` con sus comandos, sus reglas y un índice de su documentación, y un `CLAUDE.md` que solo contenga `@AGENTS.md`.
 
 Para que el explorador barato sustituya al de Claude Code, copia `agents/explorer.md` a `~/.claude/agents/Explore.md` y llámalo `Explore`: un agente de usuario con ese nombre reemplaza al integrado.
+
+## Resultado preliminar
+
+En una sesión de trabajo real (7 de diciembre de 2026, en el proyecto aviation-weather-risk), el coste estimado en cuota fue alrededor de un 30 % menor que haciendo el mismo trabajo todo con Opus.
+
+Es una sola sesión (n = 1), no un benchmark, y el resultado depende del tipo de trabajo.
+
+<!-- AUTHOR CHECK: rellena o quita cada punto antes de publicar. -->
+- Número de tareas terminadas en la sesión: _[AUTHOR CHECK]_
+- Cómo se midió la cuota: _[AUTHOR CHECK]_
+- Qué parte del trabajo fue a Sonnet, Haiku y Codex: _[AUTHOR CHECK]_
 
 ## Cómo medirlo
 
@@ -49,4 +94,4 @@ Mídelo en trabajo real, no con pruebas sintéticas: compara la cuota gastada po
 
 ## Licencia
 
-MIT
+[MIT](LICENSE) · Francisco Heras Martínez-Amo

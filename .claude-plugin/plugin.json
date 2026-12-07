@@ -2,8 +2,18 @@
   "name": "f2",
   "version": "0.1.0",
   "description": "F2 architecture for Claude Code: Opus or Sonnet coordinates, Haiku explores, Sonnet builds from a contract, Codex reviews. A skill, two agents and a shared AGENTS.md template.",
-  "author": { "name": "francisco-hma" },
+  "author": {
+    "name": "Francisco Heras Martínez-Amo",
+    "url": "https://github.com/francisco-hma"
+  },
   "repository": "https://github.com/francisco-hma/claude-code-f2",
   "license": "MIT",
-  "keywords": ["claude-code", "codex", "subagents", "superpowers", "cost", "review"]
+  "keywords": [
+    "claude-code",
+    "codex",
+    "subagents",
+    "superpowers",
+    "cost",
+    "review"
+  ]
 }

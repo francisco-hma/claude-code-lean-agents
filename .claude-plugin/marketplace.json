@@ -1,7 +1,15 @@
 {
   "name": "claude-code-f2",
-  "owner": { "name": "francisco-hma" },
+  "owner": {
+    "name": "Francisco Heras Martínez-Amo",
+    "url": "https://github.com/francisco-hma"
+  },
+  "description": "F2 for Claude Code: one model per role, contracts and independent Codex review.",
   "plugins": [
-    { "name": "f2", "source": "./", "description": "F2 architecture: one model per role, contracts and independent Codex review." }
+    {
+      "name": "f2",
+      "source": "./",
+      "description": "F2 architecture: one model per role, contracts and independent Codex review."
+    }
   ]
 }
