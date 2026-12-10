@@ -508,3 +508,200 @@ test('a stop made stale after its last task read cannot overwrite the new activa
   assert.equal(gate(dir).status, 'passed');
   assert.equal(fs.readdirSync(stateDir(dir)).length, 2); // the old activation wrote only its own file
 });
+
+const startGate = (arg) => { const r = spawnSync('node', [GATE, 'start', ...(arg === undefined ? [] : [arg])], { encoding: 'utf8' }); return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
+const put = (dir, f, c = 'x\n') => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), c); };
+
+test('allowed: a folder covers everything below it, with or without "/" or "./", and nothing beside it', () => {
+  for (const allowed of ['src/web', 'src/web/', './src/web']) {
+    const { dir, base } = mkRepo();
+    commitFile(dir, 'src/web/js/app.js');
+    task(dir, { base, allowed, check: 'true' });
+    assert.equal(stop(dir).out, null, allowed);
+    assert.equal(gate(dir).status, 'passed');
+    commitFile(dir, 'src/website.js');
+    const r = stop(dir);
+    assert.match(r.out.reason, /src\/website\.js/);
+    assert.doesNotMatch(r.out.reason, /app\.js/);
+  }
+});
+
+test('allowed: "*" still stays within one segment', () => {
+  const { dir, base } = mkRepo();
+  commitFile(dir, 'src/a/b.js');
+  task(dir, { base, allowed: 'src/*', check: 'true' });
+  assert.match(stop(dir).out.reason, /src\/a\/b\.js/);
+});
+
+test('start: untracked files that were already there do not fail the close or verify', () => {
+  const { dir, base } = mkRepo();
+  put(dir, 'notes/brief.md');
+  fs.symlinkSync('nowhere', path.join(dir, 'link'));
+  task(dir, { base, allowed: 'b.txt', check: 'true' });
+  const s = startGate(dir);
+  assert.equal(s.code, 0, s.err);
+  assert.match(s.out, /2 untracked file\(s\)/);
+  put(dir, 'b.txt');
+  sh(dir, 'git add b.txt && git commit -qm b');
+  assert.equal(stop(dir).out, null);
+  assert.equal(verify(dir).code, 0);
+  put(dir, 'notes/brief.md', 'changed\n');
+  assert.equal(verify(dir).code, 1);
+});
+
+test('start: an ignored file that changes, is staged or is committed is reported again; new ones too', () => {
+  for (const act of ['echo y > old.txt', 'git add old.txt', 'git add old.txt && git commit -qm old', 'echo n > new.txt']) {
+    const { dir, base } = mkRepo();
+    put(dir, 'old.txt');
+    task(dir, { base, allowed: 'a.txt', check: 'true' });
+    assert.equal(startGate(dir).code, 0);
+    sh(dir, act);
+    assert.match(stop(dir).out.reason, act.includes('new') ? /new\.txt/ : /old\.txt/, act);
+  }
+});
+
+test('start: an untracked file inside the allowed list is not excused', () => {
+  const { dir, base } = mkRepo();
+  put(dir, 'b.txt');
+  task(dir, { base, allowed: 'b.txt', check: 'true' });
+  const s = startGate(dir);
+  assert.equal(s.code, 0);
+  assert.match(s.out, /must be committed/);
+  assert.match(stop(dir).out.reason, /Uncommitted work/);
+});
+
+test('start: the baseline belongs to one activation', () => {
+  const { dir, base } = mkRepo();
+  put(dir, 'old.txt');
+  const fields = { base, allowed: 'a.txt', check: 'true' };
+  task(dir, fields);
+  assert.equal(startGate(dir).code, 0);
+  gateMod.done(dir);
+  task(dir, fields);
+  assert.match(stop(dir).out.reason, /old\.txt/);
+});
+
+test('start: warns about entries that match nothing and about a check that fails before the task', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: 'a.txt docs/typo.md', check: 'echo no module named x; exit 2' });
+  const s = startGate(dir);
+  assert.equal(s.code, 0);
+  assert.match(s.out, /match no file yet[^\n]*\ndocs\/typo\.md/);
+  assert.match(s.out, /fails before the task \(exit 2\)/);
+  assert.match(s.out, /no module named x/);
+  assert.equal(fs.existsSync(stateDir(dir)), false); // spends no attempt, approves nothing
+  assert.equal(verify(dir).code, 1);
+});
+
+test('start: fails closed on what would make the gate unusable', () => {
+  assert.equal(startGate().code, 2);
+  const { dir, base } = mkRepo();
+  assert.match(startGate(dir).err, /no task file/);
+  task(dir, { base, check: 'true' });
+  assert.match(startGate(dir).err, /malformed/);
+  task(dir, { base: 'deadbeef', allowed: 'a.txt', check: 'true' });
+  assert.match(startGate(dir).err, /not a commit/);
+  task(dir, { base, allowed: 'a.txt', check: 'echo z > made.txt' });
+  assert.match(startGate(dir).err, /leaves changes[^\n]*\nmade\.txt/);
+  fs.rmSync(path.join(dir, 'made.txt'));
+  task(dir, { base, allowed: 'a.txt', check: 'true' });
+  put(dir, 'a.txt', 'edited\n');
+  assert.match(startGate(dir).err, /tracked files[^\n]*\na\.txt/);
+});
+
+test('start: a slow check is stopped and reported as unknown', () => {
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: 'a.txt', check: 'sleep 30', timeout: '1' });
+  const s = startGate(dir);
+  assert.equal(s.code, 0);
+  assert.match(s.out, /still running after 1s/);
+});
+
+test('allowed: entries with wildcards keep their exact meaning', () => {
+  for (const [allowed, file] of [['src/*/', 'src/a/b.js'], ['./src/*', 'src/a.js']]) {
+    const { dir, base } = mkRepo();
+    commitFile(dir, file);
+    task(dir, { base, allowed, check: 'true' });
+    assert.equal(stop(dir).out.decision, 'block', allowed);
+  }
+});
+
+test('allowed: a folder covers names with a newline', () => {
+  const { dir, base } = mkRepo();
+  put(dir, 'src/a\nb.js');
+  sh(dir, 'git add -A && git commit -qm nl');
+  task(dir, { base, allowed: 'src', check: 'true' });
+  assert.equal(stop(dir).out, null);
+});
+
+test('start: deleting a recorded file fails the close, the check and verify', () => {
+  const setup = (check) => {
+    const { dir, base } = mkRepo();
+    put(dir, 'old.txt');
+    task(dir, { base, allowed: 'a.txt', check });
+    return dir;
+  };
+  let dir = setup('true');
+  assert.equal(startGate(dir).code, 0);
+  assert.equal(stop(dir).out, null);
+  fs.rmSync(path.join(dir, 'old.txt'));
+  assert.match(verify(dir).err, /old\.txt/);
+  assert.match(stop(dir).out.reason, /changed or are gone[^\n]*\nold\.txt/);
+  dir = setup('rm old.txt');
+  assert.match(startGate(dir).err, /leaves changes[^\n]*\nold\.txt/);
+  // The check deletes it only at the close, once start has recorded it.
+  dir = setup('test ! -e .git/now || rm old.txt');
+  assert.equal(startGate(dir).code, 0);
+  fs.writeFileSync(path.join(dir, '.git', 'now'), '');
+  assert.match(stop(dir).out.reason, /tree changed[^\n]*\nold\.txt/);
+});
+
+test('start: refuses a base with earlier out-of-scope commits and a check that commits', () => {
+  const { dir, base } = mkRepo();
+  commitFile(dir, 'early.txt');
+  task(dir, { base, allowed: 'a.txt', check: 'true' });
+  assert.match(startGate(dir).err, /later base[^\n]*\nearly\.txt/);
+  task(dir, { base: 'HEAD', allowed: 'a.txt', check: 'git commit -q --allow-empty -m c' });
+  assert.match(startGate(dir).err, /HEAD moved/);
+});
+
+test('start: a check that edits or stages an untracked file inside the allowed list is refused', () => {
+  for (const check of ['echo z >> b.txt', 'git add b.txt']) {
+    const { dir, base } = mkRepo();
+    put(dir, 'b.txt');
+    task(dir, { base, allowed: 'b.txt', check });
+    assert.match(startGate(dir).err, /leaves changes[^\n]*\nb\.txt/, check);
+  }
+});
+
+test('start: a nested repository is refused with its own reason', () => {
+  const { dir, base } = mkRepo();
+  sh(dir, 'git init -q sub && cd sub && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m s');
+  task(dir, { base, allowed: 'a.txt', check: 'true' });
+  assert.match(startGate(dir).err, /cannot be recorded[^\n]*\nsub\//);
+});
+
+test('start: a recorded file that a new ignore rule hides is still checked', () => {
+  const { dir, base } = mkRepo();
+  put(dir, 'old.txt');
+  task(dir, { base, allowed: '.gitignore', check: 'true' });
+  assert.equal(startGate(dir).code, 0);
+  put(dir, '.gitignore', 'old.txt\n');
+  sh(dir, 'git add .gitignore && git commit -qm ignore');
+  assert.equal(stop(dir).out, null);
+  put(dir, 'old.txt', 'changed\n');
+  assert.match(verify(dir).err, /old\.txt/);
+  assert.match(stop(dir).out.reason, /old\.txt/);
+});
+
+test('start: a recorded file whose folder became a file blocks the close', () => {
+  const { dir, base } = mkRepo();
+  put(dir, 'notes/brief.md');
+  task(dir, { base, allowed: 'a.txt', check: 'true' });
+  assert.equal(startGate(dir).code, 0);
+  fs.rmSync(path.join(dir, 'notes'), { recursive: true });
+  put(dir, 'notes');
+  const r = stop(dir);
+  assert.equal(r.err, '');
+  assert.match(r.out.reason, /notes\/brief\.md/);
+});

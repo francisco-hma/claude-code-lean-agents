@@ -20,16 +20,29 @@ timeout: 600
 ```
 
 - `base`, `allowed` y `check` son obligatorios. Un archivo de tarea con `check` ausente o vacío está mal formado: `stop` bloquea y `verify` sale con 1.
-- `allowed` admite rutas o globs separados por espacios (`*` dentro de un segmento, `**` entre segmentos).
+- `allowed` admite rutas o globs separados por espacios (`*` dentro de un segmento, `**` entre segmentos). Una entrada sin comodines cubre también todo lo que contiene: la carpeta `src/web` equivale a `src/web/**`.
 - `timeout` es opcional, en segundos, 600 por defecto.
 
 La puerta guarda su estado (un archivo por activación, `state/<activación>.json`), el registro de la comprobación y un registro CSV en la misma carpeta.
+
+## Start
+
+Después de escribir el archivo de tarea, y antes de lanzar al constructor, el coordinador ejecuta `node "<plugin>/scripts/gate.mjs" start /abs/repo`. Busca errores en la propia tarea, para que los dos cierres del constructor no se gasten en ellos. No consume intentos ni aprueba nada.
+
+- Registra los archivos sin seguimiento que ya estaban en el árbol, fuera de la lista permitida. La puerta los ignora mientras sigan sin seguimiento y sin cambios; si uno cambia, se borra, se prepara o se confirma en commit, vuelve a contar. Un archivo sin seguimiento dentro de la lista permitida nunca se ignora: hay que confirmarlo.
+- Avisa de las entradas de `allowed` que todavía no coinciden con ningún archivo: o los crea la tarea o la ruta está mal.
+- Prueba la comprobación durante un máximo de 100 s (o `timeout`, si es menor) y muestra el resultado. Un fallo es solo un aviso, porque la tarea puede añadir las pruebas que faltan, pero un error de importación suele indicar un entorno equivocado.
+- Sale con 0 e imprime `ready`: se puede lanzar al constructor, una vez leídos los avisos.
+- Sale con 1: no hay archivo de tarea o está mal formado, `base` no es un commit o ya tiene después commits fuera de alcance, hay cambios sin confirmar en archivos con seguimiento, hay una entrada sin seguimiento que no se puede registrar (un repositorio anidado), la comprobación hace commits o deja cambios en el árbol, o falla una consulta de git.
+- Sale con 2: ruta incorrecta.
+
+Editar el archivo de tarea crea una activación nueva, así que después hay que volver a ejecutar `start`. Sin `start` la puerta sigue funcionando, pero no ignora ningún archivo sin seguimiento.
 
 ## Qué comprueba un cierre
 
 Cuando un constructor cierra, la puerta primero registra HEAD y luego comprueba contra ese commit, por orden:
 
-1. Alcance: los cambios desde la base hasta ese commit, más los archivos sin seguimiento, quedan dentro de los archivos permitidos. Los renombrados cuentan origen y destino.
+1. Alcance: los cambios desde la base hasta ese commit, más los archivos sin seguimiento (salvo los que registró `start`), quedan dentro de los archivos permitidos. Los renombrados cuentan origen y destino.
 2. Todo está confirmado en commit (árbol limpio).
 3. El comando de comprobación, que solo se ejecuta si pasan los dos anteriores. Debe salir con 0 y terminar dentro de `timeout`, acotado a 1-840 s; al agotarse el tiempo se mata todo el grupo de procesos de la comprobación, descendientes incluidos.
 
@@ -72,6 +85,8 @@ Cada activación de un archivo de tarea tiene su propia identidad: el sha256 de 
 Junto al archivo de tarea, en la misma carpeta:
 
 - `state/<activación>.json`: el estado de aprobación, un archivo por activación.
+- `baseline/<activación>.json`: los archivos sin seguimiento que registró `start`, con sus huellas.
+- `start-check.log`: la salida de la comprobación que probó `start`.
 - `last-check.log`: la salida de la última comprobación; el motivo de bloqueo apunta a él cuando trunca.
 - `gate-log.csv`: una línea por cierre, con las columnas `timestamp,task_hash,attempt,status,head,check_seconds`; un `stop` obsoleto añade una línea `stale`.
 

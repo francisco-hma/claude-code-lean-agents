@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+The gate no longer blames the builder for mistakes in the task.
+
+- A folder in `allowed` covers everything below it (`src/web` equals `src/web/**`). Before, it matched nothing inside.
+- New `node scripts/gate.mjs start <absolute repo>`, run after writing the task file and before dispatching: records the untracked files already there, which the gate ignores while unchanged; warns about `allowed` entries that match nothing; tries the check for up to 100 s. Exit 1 if the task cannot work as written. Optional: without it, no untracked file is ignored.
+
 ## 0.2.0 · 2026-12-07
 
 Mechanical gate.

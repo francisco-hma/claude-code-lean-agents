@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// lean-agents mechanical gate. Modes: `stop` (SubagentStop hook), `verify <abs repo>` (plain CLI the coordinator runs before a Codex review), `done <abs repo>` (retires the task file).
+// lean-agents mechanical gate. Modes: `start <abs repo>` (plain CLI the coordinator runs after writing the task file, before dispatching), `stop` (SubagentStop hook), `verify <abs repo>` (plain CLI the coordinator runs before a Codex review), `done <abs repo>` (retires the task file).
 // State lives in the repository's git dir (`git rev-parse --git-path lean-agents`), never in the working tree,
 // so a clone or checkout cannot supply it. Opt-in per task: without the task file `stop` is silent and `verify` says `no task`.
-// `stop` fails open on internal errors; `verify` and `done` fail closed (exit 1) on anything but a confirmed absent task file; a failed git query is never read as a clean tree.
+// `stop` fails open on internal errors; `start`, `verify` and `done` fail closed (exit 1) on anything but a confirmed absent task file; a failed git query is never read as a clean tree.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -15,6 +15,8 @@ const TAIL_BYTES = 64 * 1024;
 const MAX_REASON = 8192;
 const MAX_LIST = 40;
 const MAX_TIMEOUT = 840; // the hook's own timeout is 900 s
+const START_TIMEOUT = 100; // `start` only tries the check; it must fit in a 2-minute foreground command
+const START_TAIL = 15;
 
 function git(cwd, args, raw = false) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
@@ -79,6 +81,14 @@ function globToRegex(glob) {
   return new RegExp(`^${re}$`);
 }
 
+// Matcher for one entry of `allowed`. An entry without wildcards also covers everything below it: `src/web` means the file or the whole folder.
+function entryMatcher(entry) {
+  if (/[*?]/.test(entry)) { const re = globToRegex(entry); return (p) => re.test(p); }
+  const e = entry.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+  return (p) => p === e || p.startsWith(`${e}/`);
+}
+const allowedEntries = (task) => (task.allowed || '').split(/\s+/).filter(Boolean);
+
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
 function readState(file) {
@@ -86,10 +96,32 @@ function readState(file) {
 }
 
 // null when git status itself fails (never an empty list): callers must treat that as a failure.
-const dirty = (root) => {
+// Untracked files that `start` recorded in `known` are left out (`altered` checks their content); anything staged or tracked never is.
+const dirty = (root, known = {}) => {
   const out = git(root, ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'], true);
-  return out === null ? null : nul(out).map((l) => l.slice(3));
+  return out === null ? null : nul(out).filter((l) => !(l.startsWith('?? ') && Object.hasOwn(known, l.slice(3)))).map((l) => l.slice(3));
 };
+
+// Content fingerprint of a regular file or symlink; null for anything else or on error.
+function fingerprint(file) {
+  try {
+    const st = fs.lstatSync(file);
+    if (st.isSymbolicLink()) return `link:${sha256(fs.readlinkSync(file))}`;
+    if (!st.isFile()) return null;
+    const h = createHash('sha256');
+    const buf = Buffer.alloc(1024 * 1024);
+    const fd = fs.openSync(file, 'r');
+    try { for (let n; (n = fs.readSync(fd, buf, 0, buf.length, null)) > 0;) h.update(buf.subarray(0, n)); } finally { fs.closeSync(fd); }
+    return `file:${h.digest('hex')}`;
+  } catch { return null; }
+}
+
+// Recorded files that changed or are gone. Read from disk, not from git, which may have stopped listing them (deleted, or ignored since).
+const altered = (root, known) => Object.keys(known).filter((p) => known[p] !== fingerprint(path.join(root, p)));
+
+// Untracked files already there when `start` ran for this activation ({} if it did not run: nothing is excused).
+const baselineFile = (dir, act) => path.join(dir, 'baseline', `${act}.json`);
+const readBaseline = (dir, act) => readState(baselineFile(dir, act)) || {};
 
 // Identity of one activation of the task file: content plus inode and times, so cancelling and re-dispatching an identical contract is a new activation.
 // readTask throws when the file cannot be read; readTaskOrNull maps that to null.
@@ -106,7 +138,7 @@ function readTaskOrNull(file) {
 }
 
 // Last TAIL_LINES lines from at most the last TAIL_BYTES of the log, read through a file handle.
-function logTail(logPath) {
+function logTail(logPath, max = TAIL_LINES) {
   const fd = fs.openSync(logPath, 'r');
   try {
     const size = fs.fstatSync(fd).size;
@@ -120,7 +152,7 @@ function logTail(logPath) {
     }
     const lines = buf.subarray(0, got).toString().split('\n');
     if (lines.length && lines[lines.length - 1] === '') lines.pop(); // final newline, if any
-    return lines.slice(-TAIL_LINES).join('\n');
+    return lines.slice(-max).join('\n');
   } finally {
     fs.closeSync(fd);
   }
@@ -171,24 +203,28 @@ export async function stop(input, hooks = {}) {
   if (!task.check) return { decision: 'block', reason: 'lean-agents gate: malformed task file (missing or empty "check:"; every task needs a check command). Ask the coordinator to fix it.' };
   const hash = sha256(raw);
   const act = t0.act;
+  const known = readBaseline(dir, act);
 
   // Snapshot first: everything below is measured against this commit.
   const head0 = git(root, ['rev-parse', '--verify', '-q', 'HEAD']) || '';
   if (hooks.afterSnapshot) hooks.afterSnapshot();
 
   const failures = [];
-  const allowed = (task.allowed || '').split(/\s+/).filter(Boolean).map(globToRegex);
+  const allowed = allowedEntries(task).map(entryMatcher);
   // --no-renames: a move reports both source and destination, so both are checked against the scope.
   const tracked = head0 ? git(root, ['diff', '--no-renames', '-z', '--name-only', task.base, head0, '--'], true) : null;
   if (!head0) failures.push('could not inspect the repository: git rev-parse HEAD (no commit?)');
   else if (tracked === null) failures.push(`could not inspect the repository: git diff (is base "${clip(task.base, 200)}" a valid revision?)`);
   const untracked = git(root, ['ls-files', '-z', '--others', '--exclude-standard'], true);
   if (untracked === null) failures.push('could not inspect the repository: git ls-files');
-  const changed = [...new Set([...nul(tracked), ...nul(untracked)])];
-  const outside = changed.filter((p) => !allowed.some((re) => re.test(p)));
+  const changed = [...new Set([...nul(tracked), ...nul(untracked).filter((p) => !Object.hasOwn(known, p))])];
+  const outside = changed.filter((p) => !allowed.some((m) => m(p)));
   if (outside.length) failures.push(`Files outside the allowed list (${clip(task.allowed || 'none', 500)}):\n${list(outside)}`);
 
-  const pending = dirty(root);
+  const lost = altered(root, known);
+  if (lost.length) failures.push(`Untracked files that were here before the task changed or are gone; restore them:\n${list(lost)}`);
+
+  const pending = dirty(root, known);
   if (pending === null) failures.push('could not inspect the repository: git status');
   else if (pending.length) failures.push(`Uncommitted work: commit your work before closing; the closing report needs a final SHA.\n${list(pending)}`);
 
@@ -212,7 +248,8 @@ export async function stop(input, hooks = {}) {
   if (!failures.length) {
     // Only the snapshot may be approved: HEAD, task and tree must still match it.
     const headNow = git(root, ['rev-parse', '--verify', '-q', 'HEAD']) || '';
-    const left = dirty(root);
+    const left = dirty(root, known);
+    if (left) left.push(...altered(root, known));
     if (left === null) failures.push('could not inspect the repository: git status');
     else if (headNow !== head0 || left.length) {
       failures.push(`The tree changed or HEAD moved while the gate ran (HEAD ${head0.slice(0, 12)} -> ${headNow.slice(0, 12)}). A check must not modify files or commit.${left.length ? `\n${list(left)}` : ''}`);
@@ -254,6 +291,81 @@ export async function stop(input, hooks = {}) {
   return blocking ? { decision: 'block', reason: blockReason(attempts, failures, logPath) } : null;
 }
 
+// `start <absolute repo path>`: a plain CLI the coordinator runs after writing the task file and before dispatching the builder.
+// Catches what is wrong with the task itself, so the builder's closes are not spent on it. Exit 1 only for what would make the gate unusable;
+// doubtful `allowed` entries and a check that fails on the base are warnings (the task may create those files or tests).
+export async function start(repoPath) {
+  if (!repoPath || !path.isAbsolute(repoPath) || !fs.existsSync(repoPath)) {
+    return { code: 2, msg: 'usage: gate.mjs start <absolute path of an existing repository>' };
+  }
+  const root = repoRoot(repoPath);
+  if (!root) return { code: 1, msg: `${clip(repoPath, 300)} is not inside a git repository` };
+  const dir = gateDir(root);
+  if (!dir) return { code: 1, msg: 'could not inspect the repository: git rev-parse --git-path' };
+  const taskFile = path.join(dir, 'task');
+  let raw, act;
+  try { ({ raw, act } = readTask(taskFile)); } catch (e) {
+    return { code: 1, msg: e && e.code === 'ENOENT' ? `no task file: write ${taskFile} first` : `could not read the task file: ${clip(String(e && e.message), 200)}` };
+  }
+  const task = parseTask(raw);
+  const entries = allowedEntries(task);
+  if (!task.base || !task.check || !entries.length) return { code: 1, msg: 'malformed task file (needs "base:", "allowed:" and a non-empty "check:")' };
+  if (git(root, ['rev-parse', '--verify', '-q', `${task.base}^{commit}`]) === null) return { code: 1, msg: `base "${clip(task.base, 200)}" is not a commit of this repository` };
+
+  const head = git(root, ['rev-parse', '--verify', '-q', 'HEAD']);
+  const prior = head ? git(root, ['diff', '--no-renames', '-z', '--name-only', task.base, head, '--'], true) : null;
+  if (prior === null) return { code: 1, msg: 'could not inspect the repository: git rev-parse HEAD or git diff' };
+  const matchers = entries.map(entryMatcher);
+  const inScope = (p) => matchers.some((m) => m(p));
+  const early = nul(prior).filter((p) => !inScope(p));
+  if (early.length) return { code: 1, msg: `already changed since "base:" and outside the allowed list, so they would be blamed on the builder; use a later base:\n${list(early)}` };
+
+  const tracked = git(root, ['ls-files', '-z'], true);
+  const untracked = git(root, ['ls-files', '-z', '--others', '--exclude-standard'], true);
+  const before = dirty(root);
+  if (tracked === null || untracked === null || before === null) return { code: 1, msg: 'could not inspect the repository: git status or git ls-files' };
+  const others = new Set(nul(untracked));
+  const modified = before.filter((p) => !others.has(p));
+  if (modified.length) return { code: 1, msg: `uncommitted changes to tracked files would be blamed on the builder; commit or restore them first:\n${list(modified)}` };
+
+  const notes = [];
+  const files = [...nul(tracked), ...others];
+  const unmatched = entries.filter((_, i) => !files.some(matchers[i]));
+  if (unmatched.length) notes.push(`warning: these allowed entries match no file yet (fine if the task creates them, otherwise a wrong path):\n${list(unmatched)}`);
+
+  // Only files outside the scope are excused: an untracked file the task may touch still has to be committed.
+  const known = {};
+  const inside = {};
+  const odd = [];
+  for (const p of others) {
+    const f = fingerprint(path.join(root, p));
+    if (f) (inScope(p) ? inside : known)[p] = f;
+    else odd.push(p);
+  }
+  if (odd.length) return { code: 1, msg: `untracked entries that cannot be recorded (a nested repository, or unreadable); move or ignore them first:\n${list(odd)}` };
+  if (Object.keys(inside).length) notes.push(`warning: untracked files inside the allowed list must be committed before the builder closes:\n${list(Object.keys(inside))}`);
+  fs.mkdirSync(path.join(dir, 'baseline'), { recursive: true });
+  fs.writeFileSync(baselineFile(dir, act), JSON.stringify(known) + '\n');
+  const count = Object.keys(known).length;
+  if (count) notes.push(`${count} untracked file(s) that were already here are ignored while unchanged`);
+
+  const timeout = Math.min(Math.max(Number(task.timeout) || START_TIMEOUT, 1), START_TIMEOUT);
+  const logPath = path.join(dir, 'start-check.log');
+  const r = await runCheck(root, task.check, timeout, logPath);
+  if (r.timedOut) notes.push(`check: still running after ${timeout}s, stopped; it starts, but its result is unknown`);
+  else if (r.status === 0) notes.push(`check: passes before the task (${r.seconds}s)`);
+  else notes.push(`warning: check fails before the task (exit ${r.status}). Fine if the task adds what is missing; if it is the environment or the command, fix "check:" and run start again.\n${clip(logTail(logPath, START_TAIL), 2048)}`);
+  const all = { ...known, ...inside };
+  const left = dirty(root, all);
+  if (left === null) return { code: 1, msg: 'could not inspect the repository: git status' };
+  left.push(...altered(root, all));
+  if (left.length) return { code: 1, msg: `${notes.join('\n')}\nthe check leaves changes in the tree, so it can never pass the gate; clean them and fix it:\n${list(left)}` };
+  if (git(root, ['rev-parse', '--verify', '-q', 'HEAD']) !== head) return { code: 1, msg: 'HEAD moved while start ran: a check must not commit, and nothing else may work in this tree' };
+  const end = readTaskOrNull(taskFile);
+  if (end === null || end.act !== act) return { code: 1, msg: 'the task file changed while start ran; run start again' };
+  return { code: 0, msg: `${notes.join('\n')}\nready` };
+}
+
 // `verify <absolute repo path>`: a plain CLI the coordinator runs before the Codex review. Not a hook.
 // Returns { code, msg }: 0 passed (or no task), 1 not passed, 2 usage.
 export function verify(repoPath) {
@@ -277,8 +389,10 @@ export function verify(repoPath) {
   if (!(state && state.status === 'passed' && state.head === head && state.activation === act)) {
     return { code: 1, msg: `mechanical checks have not passed on HEAD ${head.slice(0, 12)}; run them before the Codex review` };
   }
-  const left = dirty(root);
+  const known = readBaseline(dir, act);
+  const left = dirty(root, known);
   if (left === null) return { code: 1, msg: 'could not inspect the repository: git status' };
+  left.push(...altered(root, known));
   if (left.length) return { code: 1, msg: `uncommitted changes the gate has not checked: ${clip(left.slice(0, 5).join(', '), 300)}` };
   return { code: 0, msg: `passed ${head}` };
 }
@@ -304,10 +418,10 @@ export function done(repoPath) {
 
 async function main() {
   const mode = process.argv[2];
-  if (mode === 'verify' || mode === 'done') {
+  if (mode === 'start' || mode === 'verify' || mode === 'done') {
     // Plain CLIs: fail closed, any unexpected exception is exit 1.
     let r;
-    try { r = (mode === 'verify' ? verify : done)(process.argv[3]); } catch (e) {
+    try { r = await { start, verify, done }[mode](process.argv[3]); } catch (e) {
       r = { code: 1, msg: `${mode} failed: ${clip(String(e && e.message), 200)}` };
     }
     (r.code === 0 ? process.stdout : process.stderr).write(r.msg + '\n');

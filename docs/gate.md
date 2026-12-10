@@ -20,16 +20,29 @@ timeout: 600
 ```
 
 - `base`, `allowed` and `check` are required. A task file with `check` missing or empty is malformed: `stop` blocks and `verify` exits 1.
-- `allowed` takes space-separated paths or globs (`*` within a segment, `**` across segments).
+- `allowed` takes space-separated paths or globs (`*` within a segment, `**` across segments). An entry without wildcards also covers everything below it: the folder `src/web` is the same as `src/web/**`.
 - `timeout` is optional, in seconds, default 600.
 
 The gate keeps its state (one file per activation, `state/<activation>.json`), the check's log and a CSV log in the same folder.
+
+## Start
+
+After writing the task file, and before dispatching the builder, the coordinator runs `node "<plugin>/scripts/gate.mjs" start /abs/repo`. It looks for mistakes in the task itself, so the builder's two closes are not spent on them. It spends no attempt and approves nothing.
+
+- It records the untracked files already in the tree, outside the allowed list. The gate ignores them while they stay untracked and unchanged; if one changes, is deleted, staged or committed, it counts again. An untracked file inside the allowed list is never ignored: it has to be committed.
+- It warns about `allowed` entries that match no file yet: either the task creates them or the path is wrong.
+- It tries the check for up to 100 s (or `timeout`, if shorter) and shows the result. A failure is only a warning, because the task may add the missing tests, but an import error usually means the wrong environment.
+- Exit 0 and `ready`: the builder can be dispatched, once the warnings have been read.
+- Exit 1: no task file or a malformed one, a `base` that is not a commit or already has out-of-scope commits after it, uncommitted changes to tracked files, an untracked entry that cannot be recorded (a nested repository), a check that commits or leaves changes in the tree, or a failed git query.
+- Exit 2: a bad path.
+
+Editing the task file creates a new activation, so run `start` again afterwards. Without `start` the gate still works, but it ignores no untracked file.
 
 ## What a close checks
 
 When a builder closes, the gate first records HEAD, then checks against that commit, in order:
 
-1. Scope: the changes from the base to that commit, plus untracked files, stay inside the allowed files. Renames count both source and destination.
+1. Scope: the changes from the base to that commit, plus untracked files (except the ones `start` recorded), stay inside the allowed files. Renames count both source and destination.
 2. Everything is committed (clean tree).
 3. The check command, which runs only if the first two pass. It must exit 0 and finish within `timeout`, clamped to 1-840 s; on timeout the check's whole process group is killed, descendants included.
 
@@ -72,6 +85,8 @@ Each activation of a task file has its own identity: the sha256 of its content p
 Beside the task file, in the same folder:
 
 - `state/<activation>.json`: the approval state, one file per activation.
+- `baseline/<activation>.json`: the untracked files `start` recorded, with their fingerprints.
+- `start-check.log`: the output of the check `start` tried.
 - `last-check.log`: the output of the last check run; the block reason points to it when it truncates.
 - `gate-log.csv`: one line per close, with the columns `timestamp,task_hash,attempt,status,head,check_seconds`; a stale `stop` adds a `stale` line.
 
