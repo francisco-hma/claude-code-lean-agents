@@ -20,7 +20,7 @@ timeout: 600
 ```
 
 - `base`, `allowed` and `check` are required. A task file with `check` missing or empty is malformed: `stop` blocks and `verify` exits 1.
-- `allowed` takes space-separated paths or globs (`*` within a segment, `**` across segments). An entry without wildcards also covers everything below it: the folder `src/web` is the same as `src/web/**`.
+- `allowed` takes paths or globs separated by spaces or commas (`*` within a segment, `**` across segments). For a name that contains a space or a comma, write `?` in its place. An entry without wildcards also covers everything below it: the folder `src/web` is the same as `src/web/**`.
 - `timeout` is optional, in seconds, default 600.
 
 The gate keeps its state (one file per activation, `state/<activation>.json`), the check's log and a CSV log in the same folder.
@@ -37,6 +37,25 @@ After writing the task file, and before dispatching the builder, the coordinator
 - Exit 2: a bad path.
 
 Editing the task file creates a new activation, so run `start` again afterwards. Without `start` the gate still works, but it ignores no untracked file.
+
+## Parallel builders and worktrees
+
+When a builder closes, Claude Code tells the gate which folder the session is in, not which worktree the builder worked in. So the dispatch prompt names it, on a line of its own:
+
+```
+gate-repo: /abs/path/of/the/worktree
+```
+
+`start` prints this line, ready to copy. For each parallel builder the coordinator:
+
+1. Creates the worktree: `git worktree add ../repo-task -b task`.
+2. Writes the task file in that worktree and runs `start` on it.
+3. Dispatches the builder with the `gate-repo:` line and the order to work only in that folder.
+
+- Do not use `isolation: "worktree"` with the gate. Claude Code creates that worktree at dispatch, so it has no task file and the close is not checked.
+- Only the dispatch prompt counts: a line in a later message or in the builder's output is ignored.
+- Without the line the gate uses the session's folder, as before.
+- If the path is not inside a repository, the close is blocked once with the reason and then let through. Nothing is recorded as `passed`, so `verify` on the real worktree still exits 1.
 
 ## What a close checks
 

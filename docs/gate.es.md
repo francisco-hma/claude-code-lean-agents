@@ -20,7 +20,7 @@ timeout: 600
 ```
 
 - `base`, `allowed` y `check` son obligatorios. Un archivo de tarea con `check` ausente o vacío está mal formado: `stop` bloquea y `verify` sale con 1.
-- `allowed` admite rutas o globs separados por espacios (`*` dentro de un segmento, `**` entre segmentos). Una entrada sin comodines cubre también todo lo que contiene: la carpeta `src/web` equivale a `src/web/**`.
+- `allowed` admite rutas o globs separados por espacios o comas (`*` dentro de un segmento, `**` entre segmentos). Si un nombre contiene un espacio o una coma, escribe `?` en su lugar. Una entrada sin comodines cubre también todo lo que contiene: la carpeta `src/web` equivale a `src/web/**`.
 - `timeout` es opcional, en segundos, 600 por defecto.
 
 La puerta guarda su estado (un archivo por activación, `state/<activación>.json`), el registro de la comprobación y un registro CSV en la misma carpeta.
@@ -37,6 +37,25 @@ Después de escribir el archivo de tarea, y antes de lanzar al constructor, el c
 - Sale con 2: ruta incorrecta.
 
 Editar el archivo de tarea crea una activación nueva, así que después hay que volver a ejecutar `start`. Sin `start` la puerta sigue funcionando, pero no ignora ningún archivo sin seguimiento.
+
+## Constructores en paralelo y worktrees
+
+Cuando un constructor cierra, Claude Code le dice a la puerta en qué carpeta está la sesión, no en qué worktree trabajó el constructor. Por eso el encargo lo nombra, en una línea propia:
+
+```
+gate-repo: /ruta/absoluta/del/worktree
+```
+
+`start` imprime esta línea lista para copiar. Para cada constructor en paralelo, el coordinador:
+
+1. Crea el worktree: `git worktree add ../repo-tarea -b tarea`.
+2. Escribe el archivo de tarea en ese worktree y ejecuta `start` sobre él.
+3. Lanza al constructor con la línea `gate-repo:` y la orden de trabajar solo en esa carpeta.
+
+- No uses `isolation: "worktree"` con la puerta. Claude Code crea ese worktree al lanzar al constructor, así que no tiene archivo de tarea y el cierre no se comprueba.
+- Solo cuenta el encargo: una línea en un mensaje posterior o en la salida del constructor se ignora.
+- Sin la línea, la puerta usa la carpeta de la sesión, como antes.
+- Si la ruta no está dentro de un repositorio, el cierre se bloquea una vez con el motivo y después se deja pasar. No se registra ningún `passed`, así que `verify` sobre el worktree real sigue saliendo con 1.
 
 ## Qué comprueba un cierre
 

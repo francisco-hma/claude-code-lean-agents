@@ -87,7 +87,7 @@ function entryMatcher(entry) {
   const e = entry.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
   return (p) => p === e || p.startsWith(`${e}/`);
 }
-const allowedEntries = (task) => (task.allowed || '').split(/\s+/).filter(Boolean);
+const allowedEntries = (task) => (task.allowed || '').split(/[\s,]+/).filter(Boolean);
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 
@@ -188,10 +188,39 @@ function blockReason(attempts, failures, logPath) {
   return head + body + foot;
 }
 
+// The worktree the coordinator named in the builder's dispatch prompt, as a line `gate-repo: <absolute path>`. A builder that works in a worktree
+// closes with the hook's cwd set to whatever folder the coordinator's session is in, so the cwd alone can point at the wrong tree.
+// Only the first user record (the dispatch) is read: later messages and the builder's own output cannot redirect the gate. null: no such line.
+function namedRepo(transcript) {
+  if (!transcript) return null;
+  let raw;
+  try { raw = fs.readFileSync(transcript, 'utf8'); } catch { return null; }
+  for (let at = 0, end; at < raw.length; at = end + 1) { // line by line: the dispatch is at the top of a file that can be large
+    end = raw.indexOf('\n', at);
+    if (end < 0) end = raw.length;
+    const line = raw.slice(at, end);
+    let rec;
+    try { rec = JSON.parse(line); } catch { continue; }
+    if (!rec || rec.type !== 'user') continue;
+    const c = rec.message && rec.message.content;
+    const text = Array.isArray(c) ? c.map((b) => (b && b.type === 'text' ? b.text : '')).join('\n') : String(c || '');
+    const m = text.match(/^[ \t]*gate-repo:[ \t]*(.*?)[ \t]*$/m);
+    return m ? m[1] : null;
+  }
+  return null;
+}
+
 // hooks.afterSnapshot and hooks.beforeWrite are test seams: they run right after HEAD is captured and right before the state write.
 export async function stop(input, hooks = {}) {
-  const root = repoRoot(input.cwd);
-  if (!root) return null;
+  const named = namedRepo(input.agent_transcript_path);
+  const root = named === null ? repoRoot(input.cwd) : (path.isAbsolute(named) ? repoRoot(named) : null);
+  if (!root) {
+    if (named === null) return null;
+    const reason = `lean-agents gate: the dispatch prompt says "gate-repo: ${clip(named, 300)}", which is not an absolute path inside a git repository. Nothing was checked. Report this to the coordinator.`;
+    if (!input.stop_hook_active) return { decision: 'block', reason };
+    process.stderr.write(`${reason}\n`); // the builder cannot fix the prompt: say it once, do not hold it forever
+    return null;
+  }
   const dir = gateDir(root);
   if (!dir) return null;
   const taskFile = path.join(dir, 'task');
@@ -363,7 +392,7 @@ export async function start(repoPath) {
   if (git(root, ['rev-parse', '--verify', '-q', 'HEAD']) !== head) return { code: 1, msg: 'HEAD moved while start ran: a check must not commit, and nothing else may work in this tree' };
   const end = readTaskOrNull(taskFile);
   if (end === null || end.act !== act) return { code: 1, msg: 'the task file changed while start ran; run start again' };
-  return { code: 0, msg: `${notes.join('\n')}\nready` };
+  return { code: 0, msg: `${notes.join('\n')}\nput this line in the builder's dispatch prompt, so its close is checked in this tree:\ngate-repo: ${root}\nready` };
 }
 
 // `verify <absolute repo path>`: a plain CLI the coordinator runs before the Codex review. Not a hook.

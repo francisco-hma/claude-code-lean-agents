@@ -19,7 +19,7 @@ Lean agents is a way to split agentic development so that each kind of work runs
 | Role | Model | When |
 |---|---|---|
 | `explorer` | Haiku, read-only | Only when you do not know where something is and finding it takes several searches or reads. If you know the file, read the range yourself |
-| `builder` | Sonnet | Every delegated implementation, even delicate ones. The delicacy goes into the contract and the review, not into building with Opus. In Superpowers' subagent-driven development it is the implementer. Parallel builders each get `isolation: "worktree"` |
+| `builder` | Sonnet | Every delegated implementation, even delicate ones. The delicacy goes into the contract and the review, not into building with Opus. In Superpowers' subagent-driven development it is the implementer. Parallel builders each get a worktree that the coordinator creates (`git worktree add`), not `isolation: "worktree"`: see the gate below |
 | Rescue | Opus | After a BLOCKED report or two failures on the same criterion: the `builder` agent dispatched with `model: opus` gets the contract, the diff and the error, not the trajectory, and closes through the same gate. Opus builds only here |
 | Top-tier model | — | Only when the person asks for it |
 
@@ -61,9 +61,10 @@ timeout: 600
 EOF
 ```
 
-`check` is required: a task file with `check` missing or empty is malformed (`stop` blocks, `verify` exits 1). `timeout` is optional (seconds, default 600). `allowed` takes space-separated paths or globs (`*` within a segment, `**` across segments); a folder covers everything below it. The gate keeps its state (one file per activation, `state/<activation>.json`), the check's log and a CSV log in the same folder.
+`check` is required: a task file with `check` missing or empty is malformed (`stop` blocks, `verify` exits 1). `timeout` is optional (seconds, default 600). `allowed` takes paths or globs separated by spaces or commas (`*` within a segment, `**` across segments); a folder covers everything below it. The gate keeps its state (one file per activation, `state/<activation>.json`), the check's log and a CSV log in the same folder.
 
 - After writing the task file and before dispatching, run `node "<plugin>/scripts/gate.mjs" start /abs/repo` and read its warnings. It records the untracked files already there so the builder is not blamed for them, warns about `allowed` entries that match nothing (a wrong path, unless the task creates them) and tries the check, so a wrong environment shows up before the builder starts. Exit 1 means the task cannot work as written: fix it and run `start` again. Do not dispatch before it prints `ready`.
+- Copy the `gate-repo: <absolute path>` line that `start` prints into the builder's dispatch prompt, on its own line, and tell the builder to work only there. Without it the close is checked in the session's folder, so a builder in another worktree would not be checked. A worktree made by `isolation: "worktree"` has no task file, so do not use it with the gate.
 - List in `allowed` every file the task has to touch, including generated files and the tests named in `check`.
 - The first failed close is blocked: the reasons go back to the builder, which fixes them and closes again.
 - The second failure lets the builder stop and writes `status: blocked` in the state file of the current activation; the coordinator treats that as BLOCKED and dispatches the rescue as the `builder` agent with `model: opus`, so the rescue closes through the same gate and records `passed` itself.

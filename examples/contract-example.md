@@ -50,6 +50,6 @@ check: pytest -q && ruff check .
 timeout: 600
 ```
 
-Then it runs `node "<plugin>/scripts/gate.mjs" start /abs/repo` and dispatches the builder once it prints `ready`.
+Then it runs `node "<plugin>/scripts/gate.mjs" start /abs/repo` and, once it prints `ready`, dispatches the builder with the `gate-repo: /abs/repo` line it printed.
 
 **What to return.** The closing report from the shared rules: status, final SHA, the test command with the output that proves it, files touched and doubts. If something above is ambiguous, return NEEDS_CONTEXT instead of guessing. After two failures on the same criterion, return BLOCKED with the error and the diff.

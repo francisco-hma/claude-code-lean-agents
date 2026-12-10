@@ -6,6 +6,8 @@ The gate no longer blames the builder for mistakes in the task.
 
 - A folder in `allowed` covers everything below it (`src/web` equals `src/web/**`). Before, it matched nothing inside.
 - New `node scripts/gate.mjs start <absolute repo>`, run after writing the task file and before dispatching: records the untracked files already there, which the gate ignores while unchanged; warns about `allowed` entries that match nothing; tries the check for up to 100 s. Exit 1 if the task cannot work as written. Optional: without it, no untracked file is ignored.
+- `allowed` accepts commas as well as spaces between entries. Before, `a.js, b.js` did not match `a.js`. A name that contains a comma is now written with `?`.
+- Parallel builders: a close is now checked in the worktree named by a `gate-repo: <absolute path>` line in the builder's dispatch prompt. Before, the gate looked only at the session's folder, so a builder working in another worktree closed without any check. `start` prints the line to copy.
 
 ## 0.2.0 · 2026-12-07
 

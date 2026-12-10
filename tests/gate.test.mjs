@@ -705,3 +705,91 @@ test('start: a recorded file whose folder became a file blocks the close', () =>
   assert.equal(r.err, '');
   assert.match(r.out.reason, /notes\/brief\.md/);
 });
+
+// A builder working in a linked worktree while the hook's cwd is the coordinator's folder.
+function mkWorktree() {
+  const { dir, base } = mkRepo();
+  const wt = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-wt-'))), 'w t');
+  sh(dir, `git worktree add -q "${wt}" -b side`);
+  return { dir, base, wt };
+}
+function transcript(...records) {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-tr-')), 'agent.jsonl');
+  fs.writeFileSync(f, records.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n');
+  return f;
+}
+const prompt = (content) => ({ type: 'user', message: { role: 'user', content } });
+const stopFrom = (cwd, file, extra = {}) => run('stop', { cwd, agent_type: 'lean-agents:builder', agent_transcript_path: file, ...extra });
+
+test('gate-repo: the close is checked in the named worktree, not in the cwd', () => {
+  const { dir, base, wt } = mkWorktree();
+  task(wt, { base, allowed: 'src', check: 'true' });
+  commitFile(wt, 'outside.txt');
+  for (const content of [`gate-repo: ${wt}\nDo it.`, [{ type: 'text', text: `Contract: x\ngate-repo: ${wt}` }]]) {
+    const r = stopFrom(dir, transcript(prompt(content)));
+    if (content[0] === 'g') { assert.equal(r.out.decision, 'block'); assert.match(r.out.reason, /outside\.txt/); }
+  }
+  assert.equal(gate(wt).attempts, 2);
+  assert.equal(fs.existsSync(gdir(dir)), false);
+});
+
+test('gate-repo: the named worktree wins over a task in the cwd', () => {
+  const { dir, base, wt } = mkWorktree();
+  task(dir, { base, allowed: 'a.txt', check: 'false' });
+  task(wt, { base, allowed: 'src', check: 'true' });
+  commitFile(wt, 'src/x.js');
+  assert.equal(stopFrom(dir, transcript(prompt(`gate-repo: ${wt}`))).out, null);
+  assert.equal(gate(wt).status, 'passed');
+  assert.equal(fs.existsSync(stateDir(dir)), false);
+});
+
+test('gate-repo: only the dispatch prompt counts; without the line, or without a readable transcript, the cwd is used', () => {
+  const { dir, base, wt } = mkWorktree();
+  task(dir, { base, allowed: 'a.txt', check: 'false' });
+  const later = transcript(prompt('Do it.'), prompt(`gate-repo: ${wt}`));
+  for (const f of [later, transcript('not json'), path.join(dir, 'missing.jsonl'), undefined]) {
+    task(dir, { base, allowed: 'a.txt', check: 'false' });
+    assert.match(stopFrom(dir, f).out.reason, /Check failed/);
+  }
+});
+
+test('gate-repo: a path that is not a repository blocks once, then lets the builder close', () => {
+  const { dir } = mkRepo();
+  for (const bad of ['/no/such/repo', 'relative/path', os.tmpdir()]) {
+    const f = transcript(prompt(`gate-repo: ${bad}`));
+    assert.match(stopFrom(dir, f).out.reason, /gate-repo/);
+    const again = stopFrom(dir, f, { stop_hook_active: true });
+    assert.equal(again.out, null);
+    assert.match(again.err, /gate-repo/);
+  }
+});
+
+test('start: prints the gate-repo line for the dispatch prompt', () => {
+  const { base, wt } = mkWorktree();
+  task(wt, { base, allowed: 'a.txt', check: 'true' });
+  const r = spawnSync('node', [GATE, 'start', wt], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.split('\n').includes(`gate-repo: ${wt}`));
+  assert.match(r.stdout, /\nready\n$/);
+});
+
+test('gate-repo: a dispatch prompt over 1 MiB is still read', () => {
+  const { dir, base, wt } = mkWorktree();
+  task(wt, { base, allowed: 'src', check: 'false' });
+  const f = transcript({ type: 'summary' }, prompt(`gate-repo: ${wt}\n${'x'.repeat(3 * 1024 * 1024)}`), prompt('later'));
+  assert.match(stopFrom(dir, f).out.reason, /Check failed/);
+});
+
+test('allowed: commas separate entries as spaces do', () => {
+  for (const allowed of ['src, docs/*.md, b.txt', 'src,docs/*.md,b.txt', 'src docs/*.md , b.txt,']) {
+    const { dir, base } = mkRepo();
+    task(dir, { base, allowed, check: 'true' });
+    for (const f of ['src/x.js', 'docs/a.md', 'b.txt']) commitFile(dir, f);
+    assert.equal(stop(dir).out, null, allowed);
+    commitFile(dir, 'other.txt');
+    assert.match(stop(dir).out.reason, /other\.txt/);
+  }
+  const { dir, base } = mkRepo();
+  task(dir, { base, allowed: ' , ', check: 'true' });
+  assert.equal(spawnSync('node', [GATE, 'start', dir]).status, 1);
+});
